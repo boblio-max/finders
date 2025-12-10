@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+<title>WHS | Finders - LOST AND FOUND</title>
+
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/@phosphor-icons/web"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+</script>
+
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=SF+Pro+Display:wght@500;700&display=swap');
+  
+  body { 
+    margin: 0; overflow: hidden; background: #f0f9ff; color: #0f172a; 
+    font-family: 'SF Pro Display', 'Inter', sans-serif; 
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* --- UI Animations --- */
+  @keyframes slideUp { 
+    from { opacity: 0; transform: translateY(20px) scale(0.98); } 
+    to { opacity: 1; transform: translateY(0) scale(1); } 
+  }
+  .animate-in { animation: slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+  @keyframes pulse-ring {
+    0% { transform: scale(0.8); opacity: 0.5; }
+    100% { transform: scale(2); opacity: 0; }
+  }
+
+  /* --- Glassmorphism --- */
+  .glass {
+    background: rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 1);
+    box-shadow: 0 10px 40px -10px rgba(14, 165, 233, 0.15);
+  }
+  
+  .glass-panel {
+    background: rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(30px);
+    border: 1px solid rgba(255,255,255,0.8);
+    box-shadow: 0 20px 50px -12px rgba(0,0,0,0.1);
+  }
+
+  /* --- Map Labels --- */
+  .map-label {
+    position: absolute; pointer-events: none;
+    background: rgba(255, 255, 255, 0.95); 
+    color: #334155;
+    padding: 6px 10px; border-radius: 8px; 
+    font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    transform: translate(-50%, -100%);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+    border: 1px solid rgba(0,0,0,0.05);
+    opacity: 0; transition: opacity 0.3s, transform 0.3s;
+  }
+  .map-label.visible { opacity: 1; transform: translate(-50%, -120%); }
+  
+  /* Flash effect for transition */
+  #flash-overlay { position: fixed; inset: 0; bg-white; z-index: 100; pointer-events: none; opacity: 0; }
+</style>
+</head>
+<body>
+
+<div id="root"></div>
+
+<script type="text/babel" data-type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const { useEffect, useRef, useState, useMemo } = React;
+
+// API base (matches `main.py` running on localhost:8000)
+const API_URL = window.API_URL || 'http://localhost:8000';
+
+// --- MOCK DATA (Fallback) ---
+const MOCK_CONFIG = {
+  CENTER_LAT: 47.7600,
+  CENTER_LNG: -122.1580,
+  MAP_SCALE: 200000,
+  BUILDINGS: [
+    { name: "Main Hall", lat: 47.7600, lng: -122.1580, w: 120, h: 40, d: 80, color: 0xffffff },
+    { name: "Library", lat: 47.7605, lng: -122.1575, w: 60, h: 30, d: 60, color: 0xf8fafc },
+    { name: "Gymnasium", lat: 47.7595, lng: -122.1585, w: 100, h: 50, d: 90, color: 0xf1f5f9 }
+  ]
+};
+
+const MOCK_ITEMS = [
+  { id: 1, name: "Red Nike Backpack", category: "Bags", latitude: 47.7622, longitude: -122.1580, location_label: 'Gym', description: 'Left near the gym bleachers.' },
+  { id: 2, name: "Silver Hydroflask", category: "Water Bottles", latitude: 47.7628, longitude: -122.1572, location_label: 'Commons', description: 'Dented bottle.' }
+];
+
+// --- LOADING GLOBE (Particle Style) from index3 ---
+const LoadingGlobe = ({ onComplete }) => {
+  const mountRef = useRef(null);
+  useEffect(() => {
+    if (!mountRef.current) return;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f172a);
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 1000);
+    camera.position.z = 180;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    mountRef.current.appendChild(renderer.domElement);
+
+    const globeGroup = new THREE.Group();
+    scene.add(globeGroup);
+
+    const geometry = new THREE.IcosahedronGeometry(60, 2);
+    const material = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.3 });
+    const wireframe = new THREE.Mesh(geometry, material);
+    globeGroup.add(wireframe);
+
+    const particlesGeo = new THREE.BufferGeometry();
+    const count = 600;
+    const posArray = new Float32Array(count * 3);
+    for(let i = 0; i < count * 3; i++) posArray[i] = (Math.random() - 0.5) * 200;
+    particlesGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+    const particlesMat = new THREE.PointsMaterial({ size: 2, color: 0xe0f2fe, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending });
+    const particleMesh = new THREE.Points(particlesGeo, particlesMat);
+    globeGroup.add(particleMesh);
+
+    let frameId;
+    const animate = () => {
+      frameId = requestAnimationFrame(animate);
+      globeGroup.rotation.y += 0.005; globeGroup.rotation.x += 0.001; particleMesh.rotation.y -= 0.002;
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    const tl = gsap.timeline({ onComplete: () => {
+      const flash = document.createElement('div'); flash.style.cssText = "position:fixed;inset:0;background:white;z-index:9999;transition:opacity 0.8s;"; document.body.appendChild(flash);
+      setTimeout(() => { flash.style.opacity='0'; try{ if(typeof onComplete === 'function') onComplete(); } catch(e){console.warn(e);} setTimeout(()=>flash.remove(),800); }, 50);
+    }});
+    tl.to(globeGroup.scale, { duration: 2.5, x:1,y:1,z:1, ease: 'elastic.out(1,0.5)' }).to(globeGroup.rotation, { duration: 1.5, y: Math.PI*2, ease: 'power2.inOut' }, '+=0.5').to(camera.position, { duration: 0.8, z:0, ease: 'power4.in' }, '+=0');
+
+    const handleResize = () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); };
+    window.addEventListener('resize', handleResize);
+    return () => { cancelAnimationFrame(frameId); window.removeEventListener('resize', handleResize); if(mountRef.current) mountRef.current.innerHTML = ''; renderer.dispose(); };
+  }, []);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900 flex items-center justify-center">
+      <div ref={mountRef} className="absolute inset-0" />
+      <div className="absolute bottom-20 text-center animate-pulse">
+        <h2 className="text-sky-300 font-bold text-xl tracking-[0.2em] uppercase">Locating Campus</h2>
+        <p className="text-sky-300/60 text-xs mt-2">Connecting To WHS Finders...</p>
+      </div>
+    </div>
+  );
+};
+
+// --- MAP SCENE (uses mapConfig when provided) ---
+const MapScene = ({ mapConfig, items, onSelect }) => {
+  const mountRef = useRef(null);
+  const labelRef = useRef(null);
+  const sceneRef = useRef(null);
+  const cameraRef = useRef(null);
+  const labelsRef = useRef([]);
+  const pinsRef = useRef([]);
+
+  useEffect(() => {
+    if (!mountRef.current) return;
+    const cfg = mapConfig || MOCK_CONFIG;
+    const { CENTER_LAT, CENTER_LNG, MAP_SCALE, BUILDINGS } = cfg;
+
+    const project = (lat, lng) => {
+      const x = (lng - CENTER_LNG) * (MAP_SCALE * Math.cos(CENTER_LAT * Math.PI / 180));
+      const z = -(lat - CENTER_LAT) * MAP_SCALE;
+      return { x, z };
+    };
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf0f9ff);
+    scene.fog = new THREE.Fog(0xf0f9ff, 100, 900);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 10, 2000);
+    camera.position.set(0, 300, 350);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight); renderer.setPixelRatio(Math.min(window.devicePixelRatio,2)); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+
+    mountRef.current.innerHTML = '';
+    mountRef.current.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true; controls.dampingFactor = 0.05; controls.maxPolarAngle = Math.PI/2.2; controls.minDistance = 50; controls.maxDistance = 600;
+
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xe0f2fe, 0.6); scene.add(hemiLight);
+    const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.2); dirLight.position.set(150,300,100); dirLight.castShadow=true; scene.add(dirLight);
+
+    const planeGeo = new THREE.PlaneGeometry(2000,2000); const planeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.8 }); const ground = new THREE.Mesh(planeGeo, planeMat); ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
+
+    const buildingMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 }); labelsRef.current = [];
+
+    (BUILDINGS || []).forEach((b) => {
+      const { x, z } = project(b.lat, b.lng);
+      const geo = new THREE.BoxGeometry((b.w||10), (b.h||10), (b.d||10)); geo.translate(0, (b.h||10)/2, 0);
+      const mesh = new THREE.Mesh(geo, buildingMat); mesh.position.set(x, 0, z); mesh.castShadow=true; mesh.receiveShadow=true; scene.add(mesh);
+      if(b.name) labelsRef.current.push({ text: b.name, position: new THREE.Vector3(x, (b.h||10)+2, z), type: 'building' });
+    });
+
+    // Items
+    const pinGeo = new THREE.SphereGeometry(4, 16, 16); const pinMat = new THREE.MeshStandardMaterial({ color: 0xea580c, emissive: 0xea580c, emissiveIntensity: 0.5 }); const interactables = []; pinsRef.current = [];
+    (items||[]).forEach((item) => {
+      const { x, z } = project(item.latitude || item.lat, item.longitude || item.lng);
+      const group = new THREE.Group(); const startY = item.isNew ? 150 : 15; group.position.set(x, startY, z);
+      const pin = new THREE.Mesh(pinGeo, pinMat); group.add(pin);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(3,3.5,32), new THREE.MeshBasicMaterial({ color:0xea580c, side:THREE.DoubleSide, transparent:true, opacity:0.5 })); ring.rotation.x = Math.PI/2; ring.position.y = -10; group.add(ring);
+      scene.add(group); if(item.isNew) gsap.to(group.position, { y: 15, duration: 1.2, ease: 'bounce.out' }); pin.userData={item,group}; interactables.push(pin); pinsRef.current.push({ mesh: pin, ring, offset: Math.random()*100 }); labelsRef.current.push({ text: `${item.name} (${item.location_label||item.location})`, position: new THREE.Vector3(x,25,z), type: 'item' });
+    });
+
+    const raycaster = new THREE.Raycaster(); const mouse = new THREE.Vector2();
+    const onClick = (e) => { mouse.x = (e.clientX / window.innerWidth) * 2 - 1; mouse.y = -(e.clientY / window.innerHeight) * 2 + 1; raycaster.setFromCamera(mouse, camera); const intersects = raycaster.intersectObjects(interactables); if(intersects.length>0){ const { item, group } = intersects[0].object.userData; gsap.to(camera.position, { x: group.position.x + 40, y: 60, z: group.position.z + 40, duration: 1 }); gsap.to(controls.target, { x: group.position.x, y: group.position.y, z: group.position.z, duration: 1 }); onSelect(item); } };
+    window.addEventListener('click', onClick);
+
+    const animate = () => { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); const t = performance.now()/1000; pinsRef.current.forEach(p => { p.mesh.position.y = Math.sin(t*3 + p.offset)*2; p.ring.scale.setScalar((Math.sin(t*3 + p.offset)+1)*0.5 + 0.5); }); if(labelRef.current){ const currentLabelCount = labelsRef.current.length; if(labelRef.current.childElementCount !== currentLabelCount){ labelRef.current.innerHTML=''; labelsRef.current.forEach((l, idx)=>{ const el = document.createElement('div'); el.className = l.type === 'item' ? 'map-label item-label' : 'map-label'; el.textContent = l.text; el.id = `lbl-${idx}`; labelRef.current.appendChild(el); }); } labelsRef.current.forEach((l, idx)=>{ const el = document.getElementById(`lbl-${idx}`); if(!el) return; const v = l.position.clone(); v.project(camera); if(v.z < 1 && Math.abs(v.x) < 0.98 && Math.abs(v.y) < 0.98){ const x = (v.x*0.5 + 0.5) * window.innerWidth; const y = -(v.y*0.5 - 0.5) * window.innerHeight; el.style.transform = `translate(-50%, -100%) translate(${x}px, ${y}px)`; const dist = camera.position.distanceTo(l.position); if(l.type === 'item'){ el.style.opacity = dist < 600 ? 1 : 0; } else { el.style.opacity = dist < 400 ? 0.7 : 0; } } else { el.style.opacity = 0; } }); }
+    };
+    animate();
+
+    const handleResize = () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); };
+    window.addEventListener('resize', handleResize);
+
+    return () => { window.removeEventListener('click', onClick); window.removeEventListener('resize', handleResize); if(mountRef.current) mountRef.current.innerHTML = ''; renderer.dispose(); };
+  }, [mapConfig, items]);
+
+  return (<>
+    <div ref={mountRef} className="absolute inset-0" />
+    <div ref={labelRef} className="absolute inset-0 pointer-events-none overflow-hidden" />
+  </>);
+};
+
+// --- APP ---
+const App = () => {
+  const [view, setView] = useState('home');
+  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState([]);
+  const [selectedItem, setSelectedItem] = useState(null);
+  const [mapConfig, setMapConfig] = useState(null);
+
+  // Load backend config & items with fallback
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const [mcR, itemsR] = await Promise.all([
+          fetch(`${API_URL}/api/mapconfig`),
+          fetch(`${API_URL}/items`)
+        ]);
+        if(cancelled) return;
+        if(mcR.ok){ const mc = await mcR.json(); setMapConfig(mc); } else { setMapConfig(MOCK_CONFIG); }
+        if(itemsR.ok){ const its = await itemsR.json(); setItems(its); } else { setItems(MOCK_ITEMS); }
+      } catch (e) {
+        console.warn('Backend fetch failed, using mocks', e);
+        if(cancelled) return;
+        setMapConfig(MOCK_CONFIG);
+        setItems(MOCK_ITEMS);
+      }
+    }
+    load();
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleClaim = () => { alert(`Claim request sent for ${selectedItem && selectedItem.name}!`); setSelectedItem(null); };
+  const handleReportSubmit = (e) => { e.preventDefault(); alert('Item Reported! Waiting for admin approval.'); setView('home'); };
+
+  return (
+    <div className="w-full h-screen bg-slate-50 relative overflow-hidden">
+      {loading && <LoadingGlobe onComplete={() => setLoading(false)} />}
+
+      <div className={`w-full h-full transition-opacity duration-1000 ${loading ? 'opacity-0' : 'opacity-100'}`}>
+        <nav className="fixed top-6 left-6 right-6 z-40 flex justify-between animate-in" style={{animationDelay: '0.2s'}}>
+           <div className="glass px-5 py-3 rounded-full flex items-center gap-3 cursor-pointer hover:bg-white transition shadow-sm" onClick={() => { setView('home'); setSelectedItem(null); }}>
+             <div className="w-8 h-8 rounded-full bg-sky-500 flex items-center justify-center shadow-lg shadow-sky-500/30"><i className="ph-fill ph-navigation-arrow text-white"></i></div>
+             <span className="font-bold text-slate-700 tracking-tight">WHS | FINDERS</span>
+           </div>
+           <button onClick={() => setView('report')} className="glass px-6 py-3 rounded-full text-sky-600 font-bold text-sm hover:bg-sky-500 hover:text-white transition-all shadow-lg shadow-sky-500/10">Report Lost Item</button>
+        </nav>
+
+        {view === 'home' && (
+          <>
+            <MapScene mapConfig={mapConfig} items={items} onSelect={setSelectedItem} />
+            {selectedItem && (
+              <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 sm:p-0 pointer-events-none">
+                <div className="absolute inset-0 pointer-events-auto" onClick={() => setSelectedItem(null)}></div>
+                <div className="glass-panel w-full max-w-sm p-6 rounded-3xl relative animate-in pointer-events-auto mb-6 sm:mb-0">
+                  <div className="flex justify-between items-start mb-4"><div><span className="text-[10px] font-bold text-sky-600 uppercase tracking-widest bg-sky-50 px-2 py-1 rounded border border-sky-100">{selectedItem.category}</span><h2 className="text-2xl font-bold text-slate-800 mt-2">{selectedItem.name}</h2></div><button onClick={() => setSelectedItem(null)} className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center hover:bg-slate-200 text-slate-500 transition"><i className="ph-bold ph-x"></i></button></div>
+                  <p className="text-slate-600 text-sm leading-relaxed mb-6">{selectedItem.description}</p>
+                  <div className="flex gap-2 mb-6"><div className="bg-white/60 border border-slate-200 px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 flex items-center gap-2"><i className="ph-fill ph-map-pin text-sky-500"></i> {selectedItem.location_label}</div><div className="bg-white/60 border border-slate-200 px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 flex items-center gap-2"><i className="ph-fill ph-clock text-sky-500"></i> Today</div></div>
+                  <button onClick={handleClaim} className="w-full bg-sky-500 text-white py-4 rounded-2xl font-bold shadow-xl shadow-sky-500/20 hover:scale-[1.02] hover:bg-sky-600 active:scale-95 transition-all">This is mine</button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {view === 'report' && (
+          <div className="absolute inset-0 z-50 bg-white/80 backdrop-blur-md flex items-center justify-center p-4"><form onSubmit={handleReportSubmit} className="bg-white w-full max-w-lg p-8 rounded-3xl shadow-2xl animate-in ring-1 ring-slate-100"><div className="flex justify-between items-center mb-8"><h2 className="text-3xl font-bold text-slate-800">Report Item</h2><button type="button" onClick={() => setView('home')} className="w-10 h-10 rounded-full bg-slate-50 hover:bg-slate-100 flex items-center justify-center transition"><i className="ph-bold ph-x text-slate-500"></i></button></div><div className="space-y-5"><div><label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Item Name</label><input required placeholder="e.g. Red Nike Backpack" className="w-full bg-slate-50 p-4 rounded-xl border border-slate-200 text-slate-800 focus:border-sky-500 focus:ring-4 focus:ring-sky-500/10 outline-none transition font-medium" /></div><div className="grid grid-cols-2 gap-5"><div><label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Category</label><select className="w-full bg-slate-50 p-4 rounded-xl border border-slate-200 text-slate-800 focus:border-sky-500 outline-none transition appearance-none"><option>Electronics</option><option>Clothing</option><option>Books</option><option>Keys/Wallet</option><option>Other</option></select></div><div><label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Location</label><input required placeholder="e.g. Cafeteria" className="w-full bg-slate-50 p-4 rounded-xl border border-slate-200 text-slate-800 focus:border-sky-500 outline-none transition" /></div></div><div><label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Description</label><textarea required rows="3" placeholder="Distinguishing features, brands, condition..." className="w-full bg-slate-50 p-4 rounded-xl border border-slate-200 text-slate-800 focus:border-sky-500 outline-none transition resize-none"></textarea></div></div><div className="flex gap-4 pt-8"><button type="button" onClick={() => setView('home')} className="flex-1 py-4 text-slate-500 font-bold hover:bg-slate-50 rounded-xl transition">Cancel</button><button type="submit" className="flex-[2] py-4 bg-sky-500 text-white rounded-xl font-bold shadow-lg shadow-sky-500/25 hover:bg-sky-600 hover:scale-[1.02] transition-all">Submit Report</button></div></form></div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>
