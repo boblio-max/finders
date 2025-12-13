@@ -1,3 +1,4 @@
+#TWEAK LAT AND LONG VALUES FOR BUILDINGS
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,6 +10,7 @@ import time
 import osmnx as ox
 import geopandas as gpd
 from shapely.geometry import Polygon, MultiPolygon
+import webbrowser, os
 
 # --- Configuration & Setup ---
 app = FastAPI(title="WHS Liquid Glass Intelligence API", version="3.0.1 (Fixed)")
@@ -24,44 +26,68 @@ app.add_middleware(
 # --- Map Configuration ---
 # Centered precisely on Woodinville High School
 MAP_CONFIG = {
-    "CENTER_LAT": 47.7628,  # Optimized latitude for WHS
+    "CENTER_LAT": 47.7630,  # Optimized latitude for WHS
     "CENTER_LNG": -122.1580,  # Optimized longitude for WHS
 
     # 111,320 meters per degree latitude (needed for accurate geometry projection)
     "MAP_SCALE": 111320,
     "BUILDINGS": []
 }
+MANUAL_BUILDINGS = [
+    # Add your custom buildings here
+    {"name": "Gymnasium", "lat": 47.7622, "lng": -122.1580,
+     "h": 32, "w": 135, "d": 95.61},
+    {"name": "The Commons", "lat": 47.7630, "lng": -122.1580,
+     "h": 40, "w": 150, "d": 100.5},
+    {"name": "Office", "lat": 47.7635, "lng": -122.1588,
+     "h": 35, "w": 40, "d": 30},
+    {"name": "Acedemics Wing", "lat": 47.7640, "lng": -122.1578,
+     "h": 35, "w": 90, "d": 155},
+    {"name": "Library", "lat": 47.7635, "lng": -122.1572,
+     "h": 30, "w": 50, "d": 60},
+    {"name": "Arts Wing", "lat": 47.7622, "lng": -122.1595,
+     "h": 30, "w": 100, "d": 85},
+    {"name": "Weights Room", "lat": 47.7622, "lng": -122.1570,
+     "h": 32, "w": 30, "d": 70},
+    {"name": "E Building", "lat": 47.7643, "lng": -122.1607,
+     "h": 30, "w": 50, "d": 50},
+    {"name": "600s Building", "lat": 47.7612, "lng": -122.1592,
+     "h": 30, "w": 70, "d": 90}
+]
+
+# Opens the website once run
+webbrowser.open('file://' + os.path.realpath(r'C:\Users\smile\OneDrive\Documents\Website Development\index.backup.html'))
 
 # Cache to store the heavy OSM data
 CACHED_BUILDING_DATA = None
 CACHED_ROAD_DATA = None
 
 # --- Mock Item Data (Unchanged) ---
-MOCK_ITEMS_DB = [
-    {
-        "id": 1, "name": "Red Nike Backpack", "category": "Bags",
-        "description": "Left near the gym bleachers.",
-        "image_url": "https://via.placeholder.com/300",
-        "latitude": 47.7622, "longitude": -122.1580, "location_label": "Main Gym",
-        "found_at": "2023-10-24T14:30:00", "is_approved": True, "similarity": 0.98
-    },
-    {
-        "id": 2, "name": "Silver Hydroflask", "category": "Water Bottles",
-        "description": "Dented on the bottom.",
-        "image_url": "https://via.placeholder.com/300",
-        "latitude": 47.7628, "longitude": -122.1572, "location_label": "The Commons",
-        "found_at": "2023-10-25T08:15:00", "is_approved": True, "similarity": 0.85
-    },
-    {
-        "id": 3, "name": "AirPods Pro Case", "category": "Electronics",
-        "description": "Found on the library desk.",
-        "image_url": "https://via.placeholder.com/300",
-        "latitude": 47.7630, "longitude": -122.1565, "location_label": "Library",
-        "found_at": "2023-10-25T12:00:00", "is_approved": True, "similarity": 0.72
-    }
-]
+# MOCK_ITEMS_DB = [
+#     {
+#         "id": 1, "name": "Red Nike Backpack", "category": "Bags",
+#         "description": "Left near the gym bleachers.",
+#         "image_url": "https://via.placeholder.com/300",
+#         "latitude": 47.7622, "longitude": -122.1580, "location_label": "Main Gym",
+#         "found_at": "2023-10-24T14:30:00", "is_approved": True, "similarity": 0.98
+#     },
+#     {
+#         "id": 2, "name": "Silver Hydroflask", "category": "Water Bottles",
+#         "description": "Dented on the bottom.",
+#         "image_url": "https://via.placeholder.com/300",
+#         "latitude": 47.7630, "longitude": -122.1580, "location_label": "The Commons",
+#         "found_at": "2023-10-25T08:15:00", "is_approved": True, "similarity": 0.85
+#     },
+#     {
+#         "id": 3, "name": "AirPods Pro Case", "category": "Electronics",
+#         "description": "Found on the library desk.",
+#         "image_url": "https://via.placeholder.com/300",
+#         "latitude": 47.7635, "longitude": -122.1572, "location_label": "Library",
+#         "found_at": "2023-10-25T12:00:00", "is_approved": True, "similarity": 0.72
+#     }
+# ]
 
-
+MOCK_ITEMS_DB = []
 # --- Models (Updated to include ROADS) ---
 class ItemCreate(BaseModel):
     name: str
@@ -171,7 +197,7 @@ def get_building_data_for_frontend():
 
             # --- Apply Visual Scaling for Frontend ---
             buildings_list.append({
-                "name": name,
+                "name": None,
                 "lat": centroid_geo.y,
                 "lng": centroid_geo.x,
                 "h": height_m / VISUAL_SCALE_FACTOR,
@@ -180,6 +206,7 @@ def get_building_data_for_frontend():
             })
 
         print(f"Successfully processed {len(buildings_list)} relevant buildings.")
+        buildings_list.extend(MANUAL_BUILDINGS)
         CACHED_BUILDING_DATA = buildings_list
         return buildings_list
 
@@ -301,4 +328,4 @@ async def claim_item(item_id: int):
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+        uvicorn.run(app, host="0.0.0.0", port=8000)
