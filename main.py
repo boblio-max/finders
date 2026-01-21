@@ -1,3 +1,4 @@
+#TWEAK LAT AND LONG VALUES FOR BUILDINGS
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -55,7 +56,7 @@ MANUAL_BUILDINGS = [
 ]
 
 # Opens the website once run
-webbrowser.open('file://' + os.path.realpath(r'C:\Users\smile\OneDrive\Documents\Website Development\index.backup.html'))
+#webbrowser.open('file://' + os.path.realpath(r'C:\Users\smile\OneDrive\Documents\Website Development\index.backup.html'))
 
 # Cache to store the heavy OSM data
 CACHED_BUILDING_DATA = None
@@ -264,7 +265,11 @@ def get_road_network_for_frontend():
     except Exception as e:
         print(f"Error fetching OSM road data: {e}")
         return []
-
+@app.delete("/items/{item_id}")
+def delete_item(item_id: int):
+    global MOCK_ITEMS_DB
+    MOCK_ITEMS_DB = [i for i in MOCK_ITEMS_DB if i["id"] != item_id]
+    return {"ok": True}
 
 # --- Endpoints ---
 
