@@ -118,8 +118,12 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         scene.add(light);
         
         const grid = new THREE.GridHelper(2000, 100, 0x1e293b, 0x0f172a);
-        const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshBasicMaterial({ visible: false }));
+        const groundPlane = new THREE.Mesh(
+            new THREE.PlaneGeometry(5000, 5000), 
+            new THREE.MeshBasicMaterial({ visible: false })
+        );
         groundPlane.rotation.x = -Math.PI / 2;
+        groundPlane.name = "GROUND"; // Give it a name for debugging
         scene.add(groundPlane);
         scene.add(grid);
 
@@ -222,20 +226,37 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         };
 
         const onClick = (e) => {
+            // 1. Allow clicks on Labels (DIVs) or the Map (CANVAS)
+            const isLabel = e.target.classList.contains('map-label');
+            const isCanvas = e.target.tagName === 'CANVAS';
+            
+            if (!isLabel && !isCanvas) return;
+
+            // 2. Map Interaction Logic
             mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
             mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
             raycaster.setFromCamera(mouse, camera);
 
             if (isPinningMode) {
+                // Only drop pins on the actual ground geometry
                 const intersects = raycaster.intersectObject(groundPlane);
                 if (intersects.length > 0) {
                     onPinDrop(unproject(intersects[0].point.x, intersects[0].point.z));
                 }
             } else {
-                // Modified selection logic for groups
+                // Selection logic for 3D Pin Objects
                 const clickableObjects = pinsRef.current.flatMap(g => g.children);
                 const hits = raycaster.intersectObjects(clickableObjects);
-                if (hits.length) onSelect(hits[0].object.parent.userData.item);
+                
+                if (hits.length > 0) {
+                    // Find the parent group which holds the item data
+                    const clickedObject = hits[0].object;
+                    let current = clickedObject;
+                    while (current.parent && !current.userData.item) {
+                        current = current.parent;
+                    }
+                    if (current.userData.item) onSelect(current.userData.item);
+                }
             }
         };
 
@@ -336,19 +357,26 @@ const App = () => {
     });
 
     const startPinning = () => {
-        setView('pinning');
-        setGhostPin(null);
-        setSelected(null);
-    };
+    // 1. Explicitly clear the pin so the map is 'fresh'
+    setGhostPin(null); 
+    setSelected(null);
+    // 2. Go to pinning mode (shows the banner)
+    setView('pinning');
+};
 
-    const handlePinDrop = (coords) => {
-        setGhostPin(coords);
-        setView('report'); // Open form immediately after click
-    };
+const handlePinDrop = (coords) => {
+    // This only runs when the user clicks the ground in pinning mode
+    setGhostPin(coords);
+    // Switch to report view ONLY after a successful click
+    setView('report'); 
+};
 
-    const handleReport = async (e) => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
+const handleReport = async (e) => {
+    e.preventDefault();
+    if (!ghostPin) return; // Guard clause
+
+    const fd = new FormData(e.target);
+    try {
         await fetch(`${API_URL}/items/report`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -361,10 +389,14 @@ const App = () => {
                 location_label: "Map Pin"
             })
         });
+        // 3. Cleanup: Clear the pin so the next report starts empty
         setGhostPin(null);
         setView('home');
         fetchData();
-    };
+    } catch (err) {
+        console.error("Failed to submit", err);
+    }
+};
 
     return (
         <div className="w-full h-screen bg-slate-950 overflow-hidden relative">
