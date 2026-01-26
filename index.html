@@ -26,12 +26,19 @@
         body { margin: 0; overflow: hidden; background: #020617; color: #f8fafc; font-family: 'Plus Jakarta Sans', sans-serif; }
         .glass { background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.08); }
         .glass-card { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(24px); border: 1px solid rgba(255, 255, 255, 0.1); }
-        .map-label { position: absolute; background: rgba(15, 23, 42, 0.9); color: #f1f5f9; padding: 4px 10px; border-radius: 6px; font-size: 10px; font-weight: 700; transform: translate(-50%, -100%); border: 1px solid rgba(14, 165, 233, 0.3); white-space: nowrap; cursor: default; }
+        .map-label { position: absolute; background: rgba(15, 23, 42, 0.9); color: #f1f5f9; padding: 4px 10px; border-radius: 6px; font-size: 10px; font-weight: 700; transform: translate(-50%, -100%); border: 1px solid rgba(14, 165, 233, 0.3); white-space: nowrap; pointer-events: auto; }
         .btn-primary { background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%); box-shadow: 0 4px 15px rgba(14, 165, 233, 0.3); transition: all 0.2s; }
         .btn-primary:hover:not(:disabled) { transform: translateY(-2px); filter: brightness(1.1); }
         input, textarea, select { background: rgba(15, 23, 42, 0.5) !important; border: 1px solid rgba(255, 255, 255, 0.1) !important; color: white !important; }
         .animate-in { animation: slideUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
         @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+        
+        .search-input { background: transparent !important; border: none !important; }
+        .search-input:focus { outline: none; }
+        
+        /* Banner Animation */
+        .pin-banner { animation: slideDown 0.3s ease-out forwards; }
+        @keyframes slideDown { from { transform: translate(-50%, -100%); } to { transform: translate(-50%, 0); } }
     </style>
 </head>
 <body>
@@ -73,12 +80,13 @@ const LoadingGlobe = ({ onComplete }) => {
 };
 
 // --- MAP SCENE ---
-const MapScene = ({ config, items, ghostPin, onSelect, onMapDoubleClick }) => {
+// --- MAP SCENE ---
+const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop }) => {
     const mountRef = useRef(null);
     const labelRef = useRef(null);
     const pinsRef = useRef([]);
     const labelsRef = useRef([]);
-    const ghostMeshRef = useRef(null);
+    const targetRingRef = useRef(null);
 
     useEffect(() => {
         if (!config || !mountRef.current) return;
@@ -89,8 +97,10 @@ const MapScene = ({ config, items, ghostPin, onSelect, onMapDoubleClick }) => {
         const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
         renderer.setSize(window.innerWidth, window.innerHeight);
         mountRef.current.appendChild(renderer.domElement);
+        
         const controls = new OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
+        controls.maxPolarAngle = Math.PI / 2.2;
 
         const project = (lat, lng) => ({
             x: (lng - config.CENTER_LNG) * (config.MAP_SCALE * Math.cos(config.CENTER_LAT * Math.PI / 180)),
@@ -102,12 +112,15 @@ const MapScene = ({ config, items, ghostPin, onSelect, onMapDoubleClick }) => {
             lng: (x / (config.MAP_SCALE * Math.cos(config.CENTER_LAT * Math.PI / 180))) + config.CENTER_LNG
         });
 
-        // Lights & Grid
-        scene.add(new THREE.AmbientLight(0xffffff, 0.5));
-        const light = new THREE.DirectionalLight(0x0ea5e9, 1);
+        scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+        const light = new THREE.DirectionalLight(0x0ea5e9, 1.5);
         light.position.set(100, 200, 100);
         scene.add(light);
+        
         const grid = new THREE.GridHelper(2000, 100, 0x1e293b, 0x0f172a);
+        const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshBasicMaterial({ visible: false }));
+        groundPlane.rotation.x = -Math.PI / 2;
+        scene.add(groundPlane);
         scene.add(grid);
 
         // Buildings
@@ -117,115 +130,188 @@ const MapScene = ({ config, items, ghostPin, onSelect, onMapDoubleClick }) => {
             const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), bMat);
             mesh.position.set(x, b.h/2, z);
             scene.add(mesh);
-            if(b.name) labelsRef.current.push({ text: b.name, pos: new THREE.Vector3(x, b.h + 5, z) });
         });
 
-        // Items
-        pinsRef.current.forEach(p => { scene.remove(p); p.geometry.dispose(); p.material.dispose(); });
-        pinsRef.current = [];
-        labelsRef.current = labelsRef.current.filter(l => !l.isItem);
+        // Target Ring
+        const ringMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.8 });
+        const targetRing = new THREE.Mesh(new THREE.RingGeometry(8, 10, 32), ringMat);
+        targetRing.rotation.x = -Math.PI / 2;
+        targetRing.position.y = 2;
+        targetRing.visible = false;
+        scene.add(targetRing);
+        targetRingRef.current = targetRing;
 
-        items.forEach((item, i) => {
+        // --- ENHANCED PIN CREATION ---
+        const createPin = (color, isGhost = false) => {
+            const group = new THREE.Group();
+            
+            // The "Pin" shape: Sphere on top of a Cone
+            const head = new THREE.Mesh(
+                new THREE.SphereGeometry(5, 16, 16),
+                new THREE.MeshStandardMaterial({ 
+                    color: color, 
+                    emissive: color, 
+                    emissiveIntensity: 0.5,
+                    depthTest: false // <--- THIS PREVENTS BUILDING OVERLAP
+                })
+            );
+            const tip = new THREE.Mesh(
+                new THREE.ConeGeometry(2, 8, 16),
+                new THREE.MeshStandardMaterial({ 
+                    color: color, 
+                    depthTest: false 
+                })
+            );
+            
+            head.position.y = 8;
+            tip.rotation.x = Math.PI;
+            tip.position.y = 2;
+            
+            group.add(head);
+            group.add(tip);
+            group.renderOrder = 999; // Render after buildings
+            return group;
+        };
+
+        pinsRef.current = [];
+        labelsRef.current = [];
+
+        // Add Building Labels (lower priority)
+        config.BUILDINGS.forEach(b => {
+             const { x, z } = project(b.lat, b.lng);
+             if(b.name) labelsRef.current.push({ text: b.name, pos: new THREE.Vector3(x, b.h + 5, z) });
+        });
+
+        // Add Item Pins
+        items.forEach((item) => {
             const { x, z } = project(item.latitude, item.longitude);
-            const pin = new THREE.Mesh(new THREE.SphereGeometry(4), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8 }));
-            pin.position.set(x, 55, z);
-            pin.userData = { item };
-            scene.add(pin);
-            pinsRef.current.push(pin);
-            labelsRef.current.push({ text: item.name, pos: new THREE.Vector3(x, 55, z), isItem: true, item });
+            const pinGroup = createPin(0x38bdf8);
+            pinGroup.position.set(x, 40, z); // Floating height
+            pinGroup.userData = { item };
+            scene.add(pinGroup);
+            pinsRef.current.push(pinGroup);
+            labelsRef.current.push({ text: item.name, pos: new THREE.Vector3(x, 55, z), isItem: true, item: item });
         });
 
         // Ghost Pin
         if (ghostPin) {
             const { x, z } = project(ghostPin.lat, ghostPin.lng);
-            const g = new THREE.Mesh(new THREE.SphereGeometry(5), new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xfacc15 }));
-            g.position.set(x, 55, z);
-            scene.add(g);
-            ghostMeshRef.current = g;
-            gsap.from(g.position, { y: 100, duration: 0.4, ease: "bounce.out" });
+            const ghost = createPin(0xfacc15, true);
+            ghost.position.set(x, 40, z);
+            scene.add(ghost);
+            gsap.from(ghost.position, { y: 150, duration: 0.6, ease: "bounce.out" });
         }
 
         const raycaster = new THREE.Raycaster();
         const mouse = new THREE.Vector2();
 
-        const handleEvents = (e, isDbl) => {
+        const onMouseMove = (e) => {
+            if (!isPinningMode) {
+                document.body.style.cursor = 'default';
+                return;
+            }
             mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
             mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
             raycaster.setFromCamera(mouse, camera);
-            if (isDbl) {
-                const hits = raycaster.intersectObject(grid);
-                if (hits.length) onMapDoubleClick(unproject(hits[0].point.x, hits[0].point.z));
-            } else {
-                const hits = raycaster.intersectObjects(pinsRef.current);
-                if (hits.length) onSelect(hits[0].object.userData.item);
+            const intersects = raycaster.intersectObject(groundPlane);
+            if (intersects.length > 0) {
+                targetRingRef.current.visible = true;
+                targetRingRef.current.position.set(intersects[0].point.x, 2, intersects[0].point.z);
+                document.body.style.cursor = 'crosshair';
             }
         };
 
-        const onClick = (e) => handleEvents(e, false);
-        const onDblClick = (e) => handleEvents(e, true);
+        const onClick = (e) => {
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            if (isPinningMode) {
+                const intersects = raycaster.intersectObject(groundPlane);
+                if (intersects.length > 0) {
+                    onPinDrop(unproject(intersects[0].point.x, intersects[0].point.z));
+                }
+            } else {
+                // Modified selection logic for groups
+                const clickableObjects = pinsRef.current.flatMap(g => g.children);
+                const hits = raycaster.intersectObjects(clickableObjects);
+                if (hits.length) onSelect(hits[0].object.parent.userData.item);
+            }
+        };
+
+        window.addEventListener('mousemove', onMouseMove);
         window.addEventListener('click', onClick);
-        window.addEventListener('dblclick', onDblClick);
 
         const animate = () => {
             requestAnimationFrame(animate);
             controls.update();
 
-            const t = performance.now() * 0.002;
-            pinsRef.current.forEach((p, i) => p.position.y = 15 + Math.sin(t + i) * 3);
+            const time = performance.now() * 0.002;
 
+            // Animate target ring
+            if(targetRingRef.current && isPinningMode) {
+                const s = 1 + Math.sin(time * 2) * 0.2;
+                targetRingRef.current.scale.set(s, s, s);
+            }
+
+            // Animate pins (Floating and Rotating)
+            pinsRef.current.forEach((p, i) => { 
+                p.position.y = 40 + Math.sin(time + i) * 5; 
+                p.rotation.y += 0.02;
+            });
+
+            // Update Labels
             if (labelRef.current) {
                 labelRef.current.innerHTML = '';
                 labelsRef.current.forEach(l => {
                     const v = l.pos.clone().project(camera);
-                    if (v.z < 1 && Math.abs(v.x) < 0.9 && Math.abs(v.y) < 0.9) {
+                    if (v.z < 1 && Math.abs(v.x) < 0.95 && Math.abs(v.y) < 0.95) {
                         const el = document.createElement('div');
                         el.className = 'map-label';
                         el.style.left = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`;
                         el.style.top = `${-(v.y * 0.5 - 0.5) * window.innerHeight}px`;
+                        el.style.zIndex = l.isItem ? "10" : "1";
                         el.textContent = l.text;
-
                         if (l.isItem) {
                             el.style.borderColor = '#38bdf8';
+                            el.style.background = 'rgba(14, 165, 233, 0.9)';
                             el.style.cursor = 'pointer';
-                            el.onclick = () => onSelect(l.item);
+                            el.onclick = (e) => { e.stopPropagation(); onSelect(l.item); };
                         }
-
                         labelRef.current.appendChild(el);
                     }
                 });
             }
-
             renderer.render(scene, camera);
         };
-
         animate();
 
         return () => {
+            window.removeEventListener('mousemove', onMouseMove);
             window.removeEventListener('click', onClick);
-            window.removeEventListener('dblclick', onDblClick);
             renderer.dispose();
-            mountRef.current.innerHTML = '';
-            pinsRef.current = [];
-            labelsRef.current = [];
+            if(mountRef.current) mountRef.current.innerHTML = '';
         };
-    }, [config, items, ghostPin]);
+    }, [config, items, ghostPin, isPinningMode]);
 
     return (
         <div className="relative w-full h-full">
-            <div ref={mountRef} className="absolute inset-0 cursor-crosshair" />
-            <div ref={labelRef} className="absolute inset-0" /> <!-- pointer-events removed -->
+            <div ref={mountRef} className="absolute inset-0" />
+            <div ref={labelRef} className="absolute inset-0 pointer-events-none" />
         </div>
     );
 };
-
 // --- APP COMPONENT ---
 const App = () => {
     const [loading, setLoading] = useState(true);
     const [config, setConfig] = useState(null);
     const [items, setItems] = useState([]);
+    
+    // Improved State Management
+    const [view, setView] = useState('home'); // home, pinning, report
     const [ghostPin, setGhostPin] = useState(null);
-    const [view, setView] = useState('home');
     const [selected, setSelected] = useState(null);
+    const [searchQuery, setSearchQuery] = useState("");
 
     const fetchData = async () => {
         try {
@@ -239,6 +325,26 @@ const App = () => {
     };
 
     useEffect(() => { fetchData(); }, []);
+
+    const filteredItems = items.filter(item => {
+        const query = searchQuery.toLowerCase();
+        return (
+            item.name.toLowerCase().includes(query) ||
+            item.category.toLowerCase().includes(query) ||
+            item.description.toLowerCase().includes(query)
+        );
+    });
+
+    const startPinning = () => {
+        setView('pinning');
+        setGhostPin(null);
+        setSelected(null);
+    };
+
+    const handlePinDrop = (coords) => {
+        setGhostPin(coords);
+        setView('report'); // Open form immediately after click
+    };
 
     const handleReport = async (e) => {
         e.preventDefault();
@@ -266,65 +372,106 @@ const App = () => {
             
             {!loading && (
                 <>
-                    <nav className="fixed top-6 left-6 right-6 z-40 flex justify-between items-center">
-                        <div className="glass px-5 py-3 rounded-2xl flex items-center gap-3 cursor-pointer" onClick={() => {setView('home'); setGhostPin(null)}}>
-                            <div className="w-8 h-8 rounded-lg bg-sky-500 flex items-center justify-center text-white"><i className="ph-fill ph-navigation-arrow"></i></div>
-                            <span className="font-bold">WHS FINDERS</span>
+                    {/* Top Navigation - Hides during Pinning */}
+                    {view !== 'pinning' && (
+                        <nav className="fixed top-6 left-6 right-6 z-40 flex justify-between items-center gap-4 animate-in">
+                            <div className="glass px-5 py-3 rounded-2xl flex items-center gap-3 cursor-pointer" onClick={() => {setView('home'); setGhostPin(null)}}>
+                                <div className="w-8 h-8 rounded-lg bg-sky-500 flex items-center justify-center text-white"><i className="ph-fill ph-navigation-arrow"></i></div>
+                                <span className="font-bold hidden sm:block">WHS FINDERS</span>
+                            </div>
+                            
+                            <div className="glass flex-1 max-w-md px-4 py-3 rounded-2xl flex items-center gap-3 transition-all focus-within:ring-2 ring-sky-500/50">
+                                <i className="ph ph-magnifying-glass text-slate-400 text-lg"></i>
+                                <input 
+                                    className="search-input w-full text-sm text-white placeholder-slate-400"
+                                    placeholder="Search lost items..." 
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                />
+                                {searchQuery && (
+                                    <button onClick={() => setSearchQuery('')} className="text-slate-400 hover:text-white"><i className="ph-fill ph-x-circle"></i></button>
+                                )}
+                            </div>
+
+                            <button onClick={startPinning} className="btn-primary px-6 py-3 rounded-2xl font-bold text-sm whitespace-nowrap flex items-center gap-2">
+                                <i className="ph-bold ph-map-pin-plus"></i> Report Lost
+                            </button>
+                        </nav>
+                    )}
+
+                    {/* PINNING MODE BANNER */}
+                    {view === 'pinning' && (
+                        <div className="fixed top-8 left-1/2 -translate-x-1/2 z-50 glass-card px-8 py-4 rounded-full flex items-center gap-4 pin-banner">
+                            <div className="w-3 h-3 rounded-full bg-red-500 animate-pulse"></div>
+                            <span className="font-bold text-sm">Click visible location on map to drop pin</span>
+                            <button onClick={() => setView('home')} className="bg-white/10 hover:bg-white/20 px-3 py-1 rounded-full text-xs font-bold transition-colors">CANCEL</button>
                         </div>
-                        <button onClick={() => setView('report')} className="btn-primary px-6 py-3 rounded-2xl font-bold text-sm">Report Lost</button>
-                    </nav>
+                    )}
 
-                    <MapScene config={config} items={items} ghostPin={ghostPin} onSelect={setSelected} onMapDoubleClick={setGhostPin} />
+                    <MapScene 
+                        config={config} 
+                        items={filteredItems} 
+                        ghostPin={ghostPin} 
+                        isPinningMode={view === 'pinning'}
+                        onSelect={setSelected} 
+                        onPinDrop={handlePinDrop} 
+                    />
 
-                    {/* SIDEBAR FORM */}
-                    <div className={`fixed top-0 right-0 h-full w-full max-w-md glass-card z-50 p-10 transition-transform duration-500 ${view === 'report' ? 'translate-x-0' : 'translate-x-full'}`}>
+                    {/* REPORT FORM SIDEBAR */}
+                    <div className={`fixed top-0 right-0 h-full w-full max-w-md glass-card z-50 p-10 transition-transform duration-500 shadow-2xl ${view === 'report' ? 'translate-x-0' : 'translate-x-full'}`}>
                         <div className="flex justify-between mb-8">
-                            <h2 className="text-2xl font-black">Drop a Pin</h2>
+                            <h2 className="text-2xl font-black text-sky-400">Item Details</h2>
                             <button onClick={() => {setView('home'); setGhostPin(null)}}><i className="ph ph-x text-2xl"></i></button>
                         </div>
                         
                         <form onSubmit={handleReport} className="space-y-6">
-                            {!ghostPin ? (
-                                <div className="p-4 bg-sky-500/10 border border-sky-500/30 rounded-xl text-sky-400 text-xs font-bold animate-pulse">
-                                    Double-click campus map to set location
+                            <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-xl flex items-center gap-3">
+                                <div className="bg-green-500 text-black p-1 rounded-full"><i className="ph-bold ph-check"></i></div>
+                                <div>
+                                    <div className="text-xs text-green-400 font-bold uppercase">Location Set</div>
+                                    <div className="text-xs text-slate-300">Coords: {ghostPin?.lat.toFixed(5)}, {ghostPin?.lng.toFixed(5)}</div>
                                 </div>
-                            ) : (
-                                <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-xl text-green-400 text-xs font-bold">
-                                    Location Locked (Coords: {ghostPin.lat.toFixed(4)}, {ghostPin.lng.toFixed(4)})
-                                </div>
-                            )}
+                            </div>
                             
-                            <input name="name" required className="w-full p-4 rounded-xl outline-none" placeholder="Item Name (e.g. Blue Hydroflask)" />
-                            <select name="category" className="w-full p-4 rounded-xl outline-none">
-                                <option>Electronics</option><option>Clothing</option><option>Bags</option><option>Books</option>
-                            </select>
-                            <textarea name="description" required rows="4" className="w-full p-4 rounded-xl outline-none" placeholder="Color, stickers, or where exactly it was seen..."></textarea>
+                            <div className="space-y-2">
+                                <label className="text-xs font-bold uppercase text-slate-400">Item Name</label>
+                                <input name="name" autoFocus required className="w-full p-4 rounded-xl outline-none focus:ring-2 focus:ring-sky-500" placeholder="e.g. Blue Hydroflask" />
+                            </div>
+
+                            <div className="space-y-2">
+                                <label className="text-xs font-bold uppercase text-slate-400">Category</label>
+                                <select name="category" className="w-full p-4 rounded-xl outline-none">
+                                    <option>Electronics</option><option>Clothing</option><option>Bags</option><option>Books</option><option>Keys</option><option>Other</option>
+                                </select>
+                            </div>
+
+                            <div className="space-y-2">
+                                <label className="text-xs font-bold uppercase text-slate-400">Description</label>
+                                <textarea name="description" required rows="4" className="w-full p-4 rounded-xl outline-none focus:ring-2 focus:ring-sky-500" placeholder="Distinctive features, specific room number, etc..."></textarea>
+                            </div>
                             
-                            <button type="submit" disabled={!ghostPin} className="w-full btn-primary py-4 rounded-2xl font-bold disabled:opacity-30">Drop Permanent Pin</button>
+                            <button type="submit" className="w-full btn-primary py-4 rounded-2xl font-bold text-lg mt-4">Submit Report</button>
                         </form>
                     </div>
 
-                    {/* SELECTED MODAL */}
+                    {/* VIEW ITEM MODAL */}
                     {selected && (
-                        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/40 backdrop-blur-sm p-6">
-                            <div className="glass-card w-full max-w-sm p-8 rounded-[2rem] animate-in relative">
-                                <button onClick={() => setSelected(null)} className="absolute top-6 right-6 text-slate-400"><i className="ph-bold ph-x"></i></button>
-                                <span className="text-sky-400 text-[10px] font-bold uppercase tracking-widest">{selected.category}</span>
-                                <h3 className="text-2xl font-bold mt-2 mb-4">{selected.name}</h3>
-                                <p className="text-slate-300 text-sm mb-8 leading-relaxed">{selected.description}</p>
-                                <button
-                                    className="w-full btn-primary py-3 rounded-xl font-bold"
+                        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 backdrop-blur-md p-6" onClick={() => setSelected(null)}>
+                            <div className="glass-card w-full max-w-sm p-8 rounded-[2rem] animate-in relative" onClick={e => e.stopPropagation()}>
+                                <button onClick={() => setSelected(null)} className="absolute top-6 right-6 text-slate-400 hover:text-white"><i className="ph-bold ph-x"></i></button>
+                                <div className="inline-block px-3 py-1 rounded-full bg-sky-500/20 text-sky-400 text-[10px] font-bold uppercase tracking-widest mb-4">{selected.category}</div>
+                                <h3 className="text-3xl font-bold mb-4">{selected.name}</h3>
+                                <p className="text-slate-300 text-sm mb-8 leading-relaxed border-l-2 border-sky-500/30 pl-4">{selected.description}</p>
+                                <button 
+                                    className="w-full btn-primary py-4 rounded-2xl font-bold flex items-center justify-center gap-2"
                                     onClick={async () => {
-                                      await fetch(`${API_URL}/items/${selected.id}`, {
-                                        method: 'DELETE'
-                                      });
-
-                                      setSelected(null);
-                                      fetchData();
+                                        await fetch(`${API_URL}/items/${selected.id}`, { method: 'DELETE' });
+                                        setSelected(null);
+                                        fetchData(); 
                                     }}
-                                  >
-                                    This is mine
-                                  </button>
+                                >
+                                    <i className="ph-bold ph-check-circle"></i> Claim Item
+                                </button>
                             </div>
                         </div>
                     )}
@@ -334,4 +481,8 @@ const App = () => {
     );
 };
 
-const root = ReactDOM.createRoot(document.getElement
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>
