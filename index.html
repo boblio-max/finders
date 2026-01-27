@@ -79,7 +79,53 @@ const LoadingGlobe = ({ onComplete }) => {
     );
 };
 
-// --- MAP SCENE ---
+// --- ADMIN PAGE ---
+const AdminPage = ({ items, onLogout }) => {
+    return (
+        <div className="min-h-screen bg-slate-950 p-12 overflow-y-auto animate-in">
+            <div className="max-w-5xl mx-auto">
+                <div className="flex justify-between items-center mb-12">
+                    <div>
+                        <h1 className="text-4xl font-black tracking-tighter">ADMIN<span className="text-sky-500">DASH</span></h1>
+                        <p className="text-slate-500 font-bold text-xs uppercase tracking-widest">Inventory Management</p>
+                    </div>
+                    <button onClick={onLogout} className="bg-red-500/10 text-red-500 px-8 py-3 rounded-2xl font-bold hover:bg-red-500/20 transition-all border border-red-500/20">LOGOUT</button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+                    <div className="glass-card p-8 rounded-[2rem] flex flex-col justify-center border-l-4 border-l-sky-500">
+                        <span className="text-slate-400 text-xs font-black uppercase mb-1">Items Found</span>
+                        <span className="text-5xl font-black text-white">{items.length}</span>
+                    </div>
+                </div>
+
+                <div className="glass-card rounded-[2.5rem] overflow-hidden border border-white/5">
+                    <table className="w-full text-left border-collapse">
+                        <thead className="bg-white/5 text-[10px] font-black uppercase text-slate-500 tracking-widest">
+                            <tr>
+                                <th className="p-6">Item Name</th>
+                                <th className="p-6">Category</th>
+                                <th className="p-6 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5">
+                            {items.map(item => (
+                                <tr key={item.id} className="hover:bg-white/5 transition-colors">
+                                    <td className="p-6 font-bold text-white">{item.name}</td>
+                                    <td className="p-6"><span className="px-3 py-1 bg-sky-500/10 text-sky-400 rounded-lg text-xs font-bold">{item.category}</span></td>
+                                    <td className="p-6 text-right">
+                                        <button className="text-red-500 font-black text-xs hover:underline">DELETE REPORT</button>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    );
+};
+
 // --- MAP SCENE ---
 const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop }) => {
     const mountRef = useRef(null);
@@ -123,7 +169,7 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
             new THREE.MeshBasicMaterial({ visible: false })
         );
         groundPlane.rotation.x = -Math.PI / 2;
-        groundPlane.name = "GROUND"; // Give it a name for debugging
+        groundPlane.name = "GROUND";
         scene.add(groundPlane);
         scene.add(grid);
 
@@ -149,14 +195,13 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         const createPin = (color, isGhost = false) => {
             const group = new THREE.Group();
             
-            // The "Pin" shape: Sphere on top of a Cone
             const head = new THREE.Mesh(
                 new THREE.SphereGeometry(5, 16, 16),
                 new THREE.MeshStandardMaterial({ 
                     color: color, 
                     emissive: color, 
                     emissiveIntensity: 0.5,
-                    depthTest: false // <--- THIS PREVENTS BUILDING OVERLAP
+                    depthTest: false
                 })
             );
             const tip = new THREE.Mesh(
@@ -173,14 +218,14 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
             
             group.add(head);
             group.add(tip);
-            group.renderOrder = 999; // Render after buildings
+            group.renderOrder = 999;
             return group;
         };
 
         pinsRef.current = [];
         labelsRef.current = [];
 
-        // Add Building Labels (lower priority)
+        // Add Building Labels
         config.BUILDINGS.forEach(b => {
              const { x, z } = project(b.lat, b.lng);
              if(b.name) labelsRef.current.push({ text: b.name, pos: new THREE.Vector3(x, b.h + 5, z) });
@@ -190,7 +235,7 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         items.forEach((item) => {
             const { x, z } = project(item.latitude, item.longitude);
             const pinGroup = createPin(0x38bdf8);
-            pinGroup.position.set(x, 40, z); // Floating height
+            pinGroup.position.set(x, 40, z);
             pinGroup.userData = { item };
             scene.add(pinGroup);
             pinsRef.current.push(pinGroup);
@@ -226,30 +271,25 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         };
 
         const onClick = (e) => {
-            // 1. Allow clicks on Labels (DIVs) or the Map (CANVAS)
             const isLabel = e.target.classList.contains('map-label');
             const isCanvas = e.target.tagName === 'CANVAS';
             
             if (!isLabel && !isCanvas) return;
 
-            // 2. Map Interaction Logic
             mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
             mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
             raycaster.setFromCamera(mouse, camera);
 
             if (isPinningMode) {
-                // Only drop pins on the actual ground geometry
                 const intersects = raycaster.intersectObject(groundPlane);
                 if (intersects.length > 0) {
                     onPinDrop(unproject(intersects[0].point.x, intersects[0].point.z));
                 }
             } else {
-                // Selection logic for 3D Pin Objects
                 const clickableObjects = pinsRef.current.flatMap(g => g.children);
                 const hits = raycaster.intersectObjects(clickableObjects);
                 
                 if (hits.length > 0) {
-                    // Find the parent group which holds the item data
                     const clickedObject = hits[0].object;
                     let current = clickedObject;
                     while (current.parent && !current.userData.item) {
@@ -269,19 +309,16 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
 
             const time = performance.now() * 0.002;
 
-            // Animate target ring
             if(targetRingRef.current && isPinningMode) {
                 const s = 1 + Math.sin(time * 2) * 0.2;
                 targetRingRef.current.scale.set(s, s, s);
             }
 
-            // Animate pins (Floating and Rotating)
             pinsRef.current.forEach((p, i) => { 
                 p.position.y = 40 + Math.sin(time + i) * 5; 
                 p.rotation.y += 0.02;
             });
 
-            // Update Labels
             if (labelRef.current) {
                 labelRef.current.innerHTML = '';
                 labelsRef.current.forEach(l => {
@@ -322,14 +359,20 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         </div>
     );
 };
+
 // --- APP COMPONENT ---
 const App = () => {
     const [loading, setLoading] = useState(true);
     const [config, setConfig] = useState(null);
     const [items, setItems] = useState([]);
     
-    // Improved State Management
-    const [view, setView] = useState('home'); // home, pinning, report
+    // Admin states
+    const [isAdmin, setIsAdmin] = useState(false);
+    const [showLogin, setShowLogin] = useState(false);
+    const [password, setPassword] = useState("");
+    
+    // Main app states
+    const [view, setView] = useState('home');
     const [ghostPin, setGhostPin] = useState(null);
     const [selected, setSelected] = useState(null);
     const [searchQuery, setSearchQuery] = useState("");
@@ -357,46 +400,55 @@ const App = () => {
     });
 
     const startPinning = () => {
-    // 1. Explicitly clear the pin so the map is 'fresh'
-    setGhostPin(null); 
-    setSelected(null);
-    // 2. Go to pinning mode (shows the banner)
-    setView('pinning');
-};
+        setGhostPin(null); 
+        setSelected(null);
+        setView('pinning');
+    };
 
-const handlePinDrop = (coords) => {
-    // This only runs when the user clicks the ground in pinning mode
-    setGhostPin(coords);
-    // Switch to report view ONLY after a successful click
-    setView('report'); 
-};
+    const handlePinDrop = (coords) => {
+        setGhostPin(coords);
+        setView('report'); 
+    };
 
-const handleReport = async (e) => {
-    e.preventDefault();
-    if (!ghostPin) return; // Guard clause
+    const handleReport = async (e) => {
+        e.preventDefault();
+        if (!ghostPin) return;
 
-    const fd = new FormData(e.target);
-    try {
-        await fetch(`${API_URL}/items/report`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                name: fd.get('name'),
-                category: fd.get('category'),
-                description: fd.get('description'),
-                latitude: ghostPin.lat,
-                longitude: ghostPin.lng,
-                location_label: "Map Pin"
-            })
-        });
-        // 3. Cleanup: Clear the pin so the next report starts empty
-        setGhostPin(null);
-        setView('home');
-        fetchData();
-    } catch (err) {
-        console.error("Failed to submit", err);
-    }
-};
+        const fd = new FormData(e.target);
+        try {
+            await fetch(`${API_URL}/items/report`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    name: fd.get('name'),
+                    category: fd.get('category'),
+                    description: fd.get('description'),
+                    latitude: ghostPin.lat,
+                    longitude: ghostPin.lng,
+                    location_label: "Map Pin"
+                })
+            });
+            setGhostPin(null);
+            setView('home');
+            fetchData();
+        } catch (err) {
+            console.error("Failed to submit", err);
+        }
+    };
+
+    const handleLogin = (e) => {
+        e.preventDefault();
+        if (password === "password123") {
+            setIsAdmin(true);
+            setShowLogin(false);
+        } else {
+            alert("Unauthorized Access");
+            setPassword("");
+        }
+    };
+
+    // If admin is logged in, show admin page
+    if (isAdmin) return <AdminPage items={items} onLogout={() => setIsAdmin(false)} />;
 
     return (
         <div className="w-full h-screen bg-slate-950 overflow-hidden relative">
@@ -404,7 +456,7 @@ const handleReport = async (e) => {
             
             {!loading && (
                 <>
-                    {/* Top Navigation - Hides during Pinning */}
+                    {/* Top Navigation */}
                     {view !== 'pinning' && (
                         <nav className="fixed top-6 left-6 right-6 z-40 flex justify-between items-center gap-4 animate-in">
                             <div className="glass px-5 py-3 rounded-2xl flex items-center gap-3 cursor-pointer" onClick={() => {setView('home'); setGhostPin(null)}}>
@@ -504,6 +556,36 @@ const handleReport = async (e) => {
                                 >
                                     <i className="ph-bold ph-check-circle"></i> Claim Item
                                 </button>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ADMIN BUTTON */}
+                    <button 
+                        onClick={() => setShowLogin(true)}
+                        className="fixed bottom-6 left-6 w-12 h-12 glass rounded-2xl flex items-center justify-center font-black text-sky-500 z-50 border border-sky-500/30 hover:scale-110 transition-all"
+                    >A</button>
+
+                    {/* ADMIN LOGIN MODAL */}
+                    {showLogin && (
+                        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-6">
+                            <div className="glass-card w-full max-w-sm p-10 rounded-[2.5rem] animate-in text-center border border-white/10">
+                                <h3 className="text-2xl font-black mb-2 tracking-tight">ADMIN LOGIN</h3>
+                                <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mb-8">Secure Access Only</p>
+                                <form onSubmit={handleLogin} className="space-y-4">
+                                    <input 
+                                        type="password" 
+                                        autoFocus
+                                        placeholder="" 
+                                        className="w-full p-4 rounded-xl text-center text-xl font-mono"
+                                        value={password}
+                                        onChange={(e) => setPassword(e.target.value)}
+                                    />
+                                    <div className="flex gap-3 pt-4">
+                                        <button type="button" onClick={() => setShowLogin(false)} className="flex-1 glass py-4 rounded-xl font-bold text-sm">Cancel</button>
+                                        <button type="submit" className="flex-1 btn-primary py-4 rounded-xl font-bold text-sm text-white">Unlock</button>
+                                    </div>
+                                </form>
                             </div>
                         </div>
                     )}
