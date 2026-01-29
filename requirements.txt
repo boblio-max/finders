@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+osmnx
+geopandas
+shapely
+pyproj
+fiona
+networkx
+pandas
