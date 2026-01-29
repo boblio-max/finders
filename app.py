@@ -11,11 +11,11 @@ import time
 import osmnx as ox
 import geopandas as gpd
 from shapely.geometry import Polygon, MultiPolygon
-import webbrowser, os
+import os
 
 # --- Configuration & Setup ---
 app = FastAPI(title="FINDERS | WHS", version="3.0.1 (Fixed)")
-
+app.mount("/", StaticFiles(directory="static", html=True), name="static")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -334,4 +334,4 @@ async def claim_item(item_id: int):
 
 if __name__ == "__main__":
         uvicorn.run(app, host="0.0.0.0", port=8000)
-        app.mount("/", StaticFiles(directory="static", html=True), name="static")
+        
