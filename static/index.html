@@ -5,23 +5,144 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
     <title>WHS FINDERS - Ultimate Lost & Found System</title>
 
+    <!-- Note: Local snapshot for demo/testing (added 2026-01-31). -->
+    <!-- Tip: Inline OrbitControls shim is used to avoid a build step; bundle for production. -->
+
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.0.3/src/regular/style.css">
+    <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.0.3/src/bold/style.css">
+    <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.0.3/src/fill/style.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
 
-    <script type="importmap">
-    {
-        "imports": {
-            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
-        }
-    }
-    </script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+        <!-- DEV NOTE: Lightweight OrbitControls shim used for local preview. Replace with
+            the official examples/jsm/OrbitControls module when bundling for production. -->
+    <script>
+    // Minimal inline OrbitControls
+    (function() {
+        class OrbitControls {
+            constructor(camera, domElement) {
+                this.camera = camera;
+                this.domElement = domElement;
+                this.target = new THREE.Vector3();
+                this.enableDamping = false;
+                this.dampingFactor = 0.05;
+                this.minDistance = 10;
+                this.maxDistance = 2000;
+                this.maxPolarAngle = Math.PI;
+                this.minPolarAngle = 0;
+                this.rotateSpeed = 1.0;
+                this.zoomSpeed = 1.0;
+                this.panSpeed = 1.0;
 
-    <style>
+                this._spherical = new THREE.Spherical();
+                this._sphericalDelta = new THREE.Spherical();
+                this._panOffset = new THREE.Vector3();
+                this._scale = 1;
+                this._state = 0;
+                this._rotateStart = new THREE.Vector2();
+                this._panStart = new THREE.Vector2();
+
+                this._onPointerDown = this._onPointerDown.bind(this);
+                this._onPointerMove = this._onPointerMove.bind(this);
+                this._onPointerUp = this._onPointerUp.bind(this);
+                this._onWheel = this._onWheel.bind(this);
+                this._onContextMenu = (e) => e.preventDefault();
+
+                domElement.addEventListener('pointerdown', this._onPointerDown);
+                domElement.addEventListener('pointermove', this._onPointerMove);
+                domElement.addEventListener('pointerup', this._onPointerUp);
+                domElement.addEventListener('wheel', this._onWheel, { passive: false });
+                domElement.addEventListener('contextmenu', this._onContextMenu);
+
+                this._init();
+            }
+            _init() {
+                const offset = new THREE.Vector3().subVectors(this.camera.position, this.target);
+                this._spherical.setFromVector3(offset);
+            }
+            _onPointerDown(e) {
+                if (e.button === 0) {
+                    this._state = 1;
+                    this._rotateStart.set(e.clientX, e.clientY);
+                } else if (e.button === 2 || e.button === 1) {
+                    this._state = 2;
+                    this._panStart.set(e.clientX, e.clientY);
+                }
+                this.domElement.setPointerCapture(e.pointerId);
+            }
+            _onPointerMove(e) {
+                if (this._state === 1) {
+                    const dx = (e.clientX - this._rotateStart.x) * 0.005 * this.rotateSpeed;
+                    const dy = (e.clientY - this._rotateStart.y) * 0.005 * this.rotateSpeed;
+                    this._sphericalDelta.theta -= dx;
+                    this._sphericalDelta.phi -= dy;
+                    this._rotateStart.set(e.clientX, e.clientY);
+                } else if (this._state === 2) {
+                    const dx = e.clientX - this._panStart.x;
+                    const dy = e.clientY - this._panStart.y;
+                    const offset = new THREE.Vector3().subVectors(this.camera.position, this.target);
+                    let dist = offset.length();
+                    dist *= Math.tan((this.camera.fov / 2) * Math.PI / 180);
+                    const panX = -2 * dx * dist / this.domElement.clientHeight * this.panSpeed;
+                    const panY =  2 * dy * dist / this.domElement.clientHeight * this.panSpeed;
+                    const up = new THREE.Vector3().copy(this.camera.up).normalize();
+                    const right = new THREE.Vector3().crossVectors(up, offset).normalize();
+                    up.crossVectors(offset, right).normalize();
+                    this._panOffset.add(right.multiplyScalar(panX));
+                    this._panOffset.add(up.multiplyScalar(panY));
+                    this._panStart.set(e.clientX, e.clientY);
+                }
+            }
+            _onPointerUp(e) {
+                this._state = 0;
+                this.domElement.releasePointerCapture(e.pointerId);
+            }
+            _onWheel(e) {
+                e.preventDefault();
+                this._scale *= e.deltaY > 0 ? 1.1 : 1 / 1.1;
+            }
+            update() {
+                const offset = new THREE.Vector3().subVectors(this.camera.position, this.target);
+                this._spherical.setFromVector3(offset);
+
+                this._spherical.theta += this._sphericalDelta.theta;
+                this._spherical.phi   += this._sphericalDelta.phi;
+                this.target.add(this._panOffset);
+
+                this._sphericalDelta.set(0, 0, 0);
+                this._panOffset.set(0, 0, 0);
+
+                this._spherical.radius *= this._scale;
+                this._scale = 1;
+
+                this._spherical.phi   = Math.max(this.minPolarAngle, Math.min(this.maxPolarAngle, this._spherical.phi));
+                this._spherical.radius = Math.max(this.minDistance, Math.min(this.maxDistance, this._spherical.radius));
+                this._spherical.makeSafe();
+
+                offset.setFromSpherical(this._spherical);
+                this.camera.position.copy(this.target).add(offset);
+                this.camera.lookAt(this.target);
+            }
+            dispose() {
+                this.domElement.removeEventListener('pointerdown', this._onPointerDown);
+                this.domElement.removeEventListener('pointermove', this._onPointerMove);
+                this.domElement.removeEventListener('pointerup', this._onPointerUp);
+                this.domElement.removeEventListener('wheel', this._onWheel);
+                this.domElement.removeEventListener('contextmenu', this._onContextMenu);
+            }
+        }
+        THREE.OrbitControls = OrbitControls;
+        window.OrbitControls = OrbitControls;
+    })();
+        </script>
+
+        <!-- NOTE: Consider adding a small build step (esbuild/webpack) to manage
+            third-party libs and avoid inline compilation in production. -->
+        <style>
         @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Work+Sans:wght@300;400;500;600;700&display=swap');
         
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -139,15 +260,6 @@
             to { transform: translate(-50%, 0); opacity: 1; } 
         }
         
-        .fade-in { 
-            animation: fadeIn 0.5s ease-out forwards; 
-        }
-        
-        @keyframes fadeIn { 
-            from { opacity: 0; } 
-            to { opacity: 1; } 
-        }
-        
         .scale-in {
             animation: scaleIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
         }
@@ -191,32 +303,6 @@
         .badge-approved { background: rgba(34, 197, 94, 0.15); color: #22c55e; border: 1px solid rgba(34, 197, 94, 0.3); }
         .badge-claimed { background: rgba(99, 102, 241, 0.15); color: #6366f1; border: 1px solid rgba(99, 102, 241, 0.3); }
         
-        .tooltip {
-            position: relative;
-        }
-        
-        .tooltip::after {
-            content: attr(data-tooltip);
-            position: absolute;
-            bottom: 100%;
-            left: 50%;
-            transform: translateX(-50%);
-            background: rgba(15, 23, 42, 0.95);
-            color: white;
-            padding: 6px 12px;
-            border-radius: 6px;
-            font-size: 12px;
-            white-space: nowrap;
-            opacity: 0;
-            pointer-events: none;
-            transition: opacity 0.2s;
-            margin-bottom: 8px;
-        }
-        
-        .tooltip:hover::after {
-            opacity: 1;
-        }
-        
         .notification {
             position: fixed;
             top: 20px;
@@ -229,21 +315,6 @@
         @keyframes slideInRight {
             from { transform: translateX(400px); opacity: 0; }
             to { transform: translateX(0); opacity: 1; }
-        }
-        
-        .chat-bubble {
-            background: rgba(30, 41, 59, 0.9);
-            backdrop-filter: blur(16px);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 16px;
-            padding: 12px 16px;
-            margin-bottom: 8px;
-            max-width: 80%;
-        }
-        
-        .chat-bubble-user {
-            background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
-            margin-left: auto;
         }
         
         .stats-card {
@@ -286,6 +357,8 @@
             transition: all 0.2s;
             font-size: 13px;
             font-weight: 600;
+            color: #f8fafc;
+            white-space: nowrap;
         }
         
         .filter-chip:hover {
@@ -315,232 +388,67 @@
         ::-webkit-scrollbar-thumb:hover {
             background: rgba(100, 116, 139, 0.7);
         }
+
+        select option {
+            background: #1e293b;
+            color: white;
+        }
     </style>
 </head>
 <body>
 
 <div id="root"></div>
 
-<script type="text/babel" data-type="module">
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+<script type="text/babel">
+const { useEffect, useRef, useState, useMemo } = React;
 
-const { useEffect, useRef, useState, useMemo, useCallback } = React;
+const INITIAL_ITEMS = [
+    { id: 1, name: 'Blue Hydroflask', category: 'Other', description: 'Blue insulated water bottle with stickers on the side and a dent near the bottom.', latitude: 47.7630, lng: -122.1580, location_label: 'The Commons', date_found: '2026-01-25', status: 'approved', image: null, finder_name: 'John Doe', finder_contact: 'john@whs.edu', claims: [] },
+    { id: 2, name: 'iPhone 15 Pro', category: 'Electronics', description: 'Space black iPhone with a cracked back, no case. Has a small scratch on the frame.', latitude: 47.7635, lng: -122.1572, location_label: 'Library – Near the study tables', date_found: '2026-01-26', status: 'approved', image: null, finder_name: 'Jane Smith', finder_contact: 'jane@whs.edu', claims: [] },
+    { id: 3, name: 'Calculus Textbook', category: 'Books', description: 'Pearson Calculus 12th edition. Name "Alex M." written on the inside cover in blue ink.', latitude: 47.7640, lng: -122.1578, location_label: 'Academics Wing – Room 214', date_found: '2026-01-27', status: 'pending', image: null, finder_name: 'Mike Johnson', finder_contact: 'mike@whs.edu', claims: [] },
+    { id: 4, name: 'Toyota Car Keys', category: 'Keys', description: 'Toyota key fob on a red lanyard. Has a small "WHS" keychain attached.', latitude: 47.7622, lng: -122.1580, location_label: 'Gymnasium – Locker Room', date_found: '2026-01-27', status: 'pending', image: null, finder_name: 'Sarah Williams', finder_contact: 'sarah@whs.edu', claims: [] },
+    { id: 5, name: 'Black JanSport Backpack', category: 'Bags', description: 'Black backpack with enamel pins on the front pocket. One strap is slightly frayed.', latitude: 47.7622, lng: -122.1595, location_label: 'Arts Wing – Near the kiln room', date_found: '2026-01-28', status: 'approved', image: null, finder_name: 'David Brown', finder_contact: 'david@whs.edu', claims: [] },
+    { id: 6, name: 'Gold Bracelet', category: 'Jewelry', description: 'Thin gold chain bracelet with a small heart charm. Found on the ground near the 600s building entrance.', latitude: 47.7612, lng: -122.1592, location_label: '600s Building – Front entrance', date_found: '2026-01-29', status: 'approved', image: null, finder_name: 'Emma Davis', finder_contact: 'emma@whs.edu', claims: [] },
+    { id: 7, name: 'Nike Volleyball', category: 'Sports Equipment', description: 'White Nike volleyball with some wear marks. Found leaning against the wall outside the gym.', latitude: 47.7622, lng: -122.1570, location_label: 'Weights Room – Outside wall', date_found: '2026-01-29', status: 'pending', image: null, finder_name: 'Chris Lee', finder_contact: 'chris@whs.edu', claims: [] },
+];
 
-// Simulated backend - replace with your real backend
-const API_URL = 'http://localhost:8000';
-const USE_MOCK_DATA = false; // Set to false when backend is ready
-
-// Mock data generator
-// Mock data generator - matches backend structure
-const generateMockData = () => {
-    const categories = ['Electronics', 'Clothing', 'Bags', 'Books', 'Keys', 'Jewelry', 'Sports Equipment', 'Water Bottles', 'Other'];
-    const locations = [
-        { lat: 47.7622, lng: -122.1580, label: 'Main Gym' },
-        { lat: 47.7630, lng: -122.1580, label: 'The Commons' },
-        { lat: 47.7635, lng: -122.1572, label: 'Library' },
-        { lat: 47.7640, lng: -122.1578, label: 'Academics Wing' },
-        { lat: 47.7635, lng: -122.1588, label: 'Office' },
-        { lat: 47.7622, lng: -122.1595, label: 'Arts Wing' },
-    ];
-    
-    const items = [
-        { 
-            id: 1, 
-            name: 'Red Nike Backpack', 
-            category: 'Bags', 
-            description: 'Left near the gym bleachers. Has several pins and patches on the front pocket.',
-            image_url: 'https://via.placeholder.com/300',
-            latitude: 47.7622, 
-            longitude: -122.1580, 
-            lng: -122.1580, // Both formats for compatibility
-            location_label: 'Main Gym',
-            found_at: '2023-10-24T14:30:00',
-            date_found: '2026-01-24',
-            is_approved: true,
-            status: 'approved',
-            similarity: 0.98,
-            finder_name: 'John Doe',
-            finder_contact: 'john.doe@example.com',
-            claims: []
-        },
-        { 
-            id: 2, 
-            name: 'Silver Hydroflask', 
-            category: 'Water Bottles', 
-            description: 'Dented on the bottom. Has a small scratch on the side.',
-            image_url: 'https://via.placeholder.com/300',
-            latitude: 47.7630, 
-            longitude: -122.1580,
-            lng: -122.1580,
-            location_label: 'The Commons',
-            found_at: '2023-10-25T08:15:00',
-            date_found: '2026-01-25',
-            is_approved: true,
-            status: 'approved',
-            similarity: 0.85,
-            finder_name: 'Jane Smith',
-            finder_contact: 'jane.smith@example.com',
-            claims: []
-        },
-        { 
-            id: 3, 
-            name: 'AirPods Pro Case', 
-            category: 'Electronics', 
-            description: 'Found on the library desk. White case with minor scuffs.',
-            image_url: 'https://via.placeholder.com/300',
-            latitude: 47.7635, 
-            longitude: -122.1572,
-            lng: -122.1572,
-            location_label: 'Library',
-            found_at: '2023-10-25T12:00:00',
-            date_found: '2026-01-25',
-            is_approved: true,
-            status: 'approved',
-            similarity: 0.72,
-            finder_name: 'Mike Johnson',
-            finder_contact: 'mike.j@example.com',
-            claims: []
-        },
-        { 
-            id: 4, 
-            name: 'Calculus Textbook', 
-            category: 'Books', 
-            description: 'Pearson Calculus 12th edition. Has some highlighting and notes inside.',
-            image_url: 'https://via.placeholder.com/300',
-            latitude: 47.7640, 
-            longitude: -122.1578,
-            lng: -122.1578,
-            location_label: 'Academics Wing - Room 204',
-            found_at: '2023-10-26T10:30:00',
-            date_found: '2026-01-26',
-            is_approved: false,
-            status: 'pending',
-            similarity: 0.0,
-            finder_name: 'Sarah Williams',
-            finder_contact: 'sarah.w@example.com',
-            claims: []
-        },
-        { 
-            id: 5, 
-            name: 'Black Wireless Mouse', 
-            category: 'Electronics', 
-            description: 'Logitech wireless mouse, black color. Found in computer lab.',
-            image_url: 'https://via.placeholder.com/300',
-            latitude: 47.7635, 
-            longitude: -122.1588,
-            lng: -122.1588,
-            location_label: 'Office - Computer Lab',
-            found_at: '2023-10-26T15:45:00',
-            date_found: '2026-01-26',
-            is_approved: true,
-            status: 'claimed',
-            similarity: 0.0,
-            finder_name: 'David Brown',
-            finder_contact: 'david.b@example.com',
-            claims: [
-                {
-                    claimer_name: 'Emily Davis',
-                    claimer_contact: 'emily.d@example.com',
-                    verification_info: 'It has my name labeled on the bottom with a label maker'
-                }
-            ]
-        },
-        { 
-            id: 6, 
-            name: 'Blue Water Bottle', 
-            category: 'Water Bottles', 
-            description: 'Blue insulated water bottle with some stickers on it.',
-            image_url: 'https://via.placeholder.com/300',
-            latitude: 47.7622, 
-            longitude: -122.1595,
-            lng: -122.1595,
-            location_label: 'Arts Wing - Room 301',
-            found_at: '2023-10-27T09:20:00',
-            date_found: '2026-01-27',
-            is_approved: false,
-            status: 'pending',
-            similarity: 0.0,
-            finder_name: 'Alex Johnson',
-            finder_contact: 'alex.j@example.com',
-            claims: []
-        },
-    ];
-    
-    return items;
-};
-// Mock API functions
-const mockAPI = {
-    getItems: () => Promise.resolve(generateMockData()),
-    getConfig: () => Promise.resolve({
-        CENTER_LAT: 47.7630,
-        CENTER_LNG: -122.1580,
-        MAP_SCALE: 10000,
-        BUILDINGS: [
-            { name: 'Gymnasium', lat: 47.7622, lng: -122.1580, h: 32, w: 135, d: 95.61 },
-            { name: 'The Commons', lat: 47.7630, lng: -122.1580, h: 40, w: 150, d: 100.5 },
-            { name: 'Office', lat: 47.7635, lng: -122.1588, h: 35, w: 40, d: 30 },
-            { name: 'Acedemics Wing', lat: 47.7640, lng: -122.1578, h: 35, w: 90, d: 155 },
-            { name: 'Library', lat: 47.7635, lng: -122.1572, h: 30, w: 50, d: 60 },
-            { name: 'Arts Wing', lat: 47.7622, lng: -122.1595, h: 30, w: 100, d: 85 },
-            { name: 'Weights Room', lat: 47.7622, lng: -122.1570, h: 32, w: 30, d: 70 },
-            { name: 'E Building', lat: 47.7643, lng: -122.1607, h: 30, w: 50, d: 50 },
-            { name: '600s Building', lat: 47.7612, lng: -122.1592, h: 30, w: 70, d: 90 }
-        ]
-    }),
-    reportItem: (data) => {
-        console.log('Mock: Reporting item', data);
-        return Promise.resolve({ success: true, id: Date.now() });
-    },
-    deleteItem: (id) => {
-        console.log('Mock: Deleting item', id);
-        return Promise.resolve({ success: true });
-    },
-    updateItem: (id, data) => {
-        console.log('Mock: Updating item', id, data);
-        return Promise.resolve({ success: true });
-    },
-    submitClaim: (itemId, claimData) => {
-        console.log('Mock: Submitting claim', itemId, claimData);
-        return Promise.resolve({ success: true, claim_id: Date.now() });
-    }
+const MAP_CONFIG = {
+    CENTER_LAT: 47.7630,
+    CENTER_LNG: -122.1580,
+    MAP_SCALE: 111320,
+    BUILDINGS: [
+        { name: "Gymnasium",       lat: 47.7622, lng: -122.1580, h: 32, w: 135, d: 95  },
+        { name: "The Commons",     lat: 47.7630, lng: -122.1580, h: 40, w: 150, d: 100 },
+        { name: "Office",          lat: 47.7635, lng: -122.1588, h: 35, w: 40,  d: 30  },
+        { name: "Academics Wing",  lat: 47.7640, lng: -122.1578, h: 35, w: 90,  d: 155 },
+        { name: "Library",         lat: 47.7635, lng: -122.1572, h: 30, w: 50,  d: 60  },
+        { name: "Arts Wing",       lat: 47.7622, lng: -122.1595, h: 30, w: 100, d: 85  },
+        { name: "Weights Room",    lat: 47.7622, lng: -122.1570, h: 32, w: 30,  d: 70  },
+        { name: "E Building",      lat: 47.7643, lng: -122.1607, h: 30, w: 50,  d: 50  },
+        { name: "600s Building",   lat: 47.7612, lng: -122.1592, h: 30, w: 70,  d: 90  },
+    ]
 };
 
-// Notification Component
 const Notification = ({ message, type = 'success', onClose }) => {
     useEffect(() => {
         const timer = setTimeout(onClose, 4000);
         return () => clearTimeout(timer);
     }, []);
     
-    const icons = {
-        success: 'ph-check-circle',
-        error: 'ph-x-circle',
-        info: 'ph-info',
-        warning: 'ph-warning'
-    };
-    
-    const colors = {
-        success: 'bg-green-500/20 border-green-500/50',
-        error: 'bg-red-500/20 border-red-500/50',
-        info: 'bg-blue-500/20 border-blue-500/50',
-        warning: 'bg-yellow-500/20 border-yellow-500/50'
-    };
+    const icons =  { success: 'ph-check-circle', error: 'ph-x-circle', info: 'ph-info', warning: 'ph-warning' };
+    const colors = { success: 'bg-green-500/20 border-green-500/50', error: 'bg-red-500/20 border-red-500/50', info: 'bg-blue-500/20 border-blue-500/50', warning: 'bg-yellow-500/20 border-yellow-500/50' };
     
     return (
         <div className={`notification glass-card p-4 rounded-2xl border ${colors[type]}`}>
             <div className="flex items-center gap-3">
                 <i className={`ph-fill ${icons[type]} text-2xl`}></i>
                 <p className="flex-1 text-sm font-semibold">{message}</p>
-                <button onClick={onClose} className="text-slate-400 hover:text-white">
-                    <i className="ph-bold ph-x"></i>
-                </button>
+                <button onClick={onClose} className="text-slate-400 hover:text-white"><i className="ph-bold ph-x"></i></button>
             </div>
         </div>
     );
 };
 
-// Loading Globe Component
 const LoadingGlobe = ({ onComplete }) => {
     const mountRef = useRef(null);
     
@@ -558,59 +466,58 @@ const LoadingGlobe = ({ onComplete }) => {
         
         const globe = new THREE.Mesh(
             new THREE.IcosahedronGeometry(60, 2), 
-            new THREE.MeshBasicMaterial({ 
-                color: 0x38bdf8, 
-                wireframe: true, 
-                transparent: true, 
-                opacity: 0.3 
-            })
+            new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.3 })
         );
         group.add(globe);
         
+        const particlePositions = [];
+        for (let i = 0; i < 100; i++) {
+            particlePositions.push(
+                (Math.random() - 0.5) * 200,
+                (Math.random() - 0.5) * 200,
+                (Math.random() - 0.5) * 200
+            );
+        }
+        const particlesGeom = new THREE.BufferGeometry();
+        particlesGeom.setAttribute('position', new THREE.Float32BufferAttribute(particlePositions, 3));
+        
         const particles = new THREE.Points(
-            new THREE.BufferGeometry().setFromPoints(
-                Array.from({ length: 100 }, () => new THREE.Vector3(
-                    (Math.random() - 0.5) * 200,
-                    (Math.random() - 0.5) * 200,
-                    (Math.random() - 0.5) * 200
-                ))
-            ),
+            particlesGeom,
             new THREE.PointsMaterial({ color: 0x38bdf8, size: 2 })
         );
         scene.add(particles);
         
+        let animId;
         const animate = () => { 
-            requestAnimationFrame(animate); 
+            animId = requestAnimationFrame(animate); 
             group.rotation.y += 0.005; 
             particles.rotation.y -= 0.002;
             renderer.render(scene, camera); 
         };
         animate();
         
-        gsap.to(camera.position, { 
-            duration: 2, 
-            z: 0, 
-            ease: "power4.in", 
-            onComplete 
-        });
+        gsap.to(camera.position, { duration: 2, z: 0, ease: "power4.in", onComplete: () => {
+            cancelAnimationFrame(animId);
+            onComplete();
+        }});
         
-        return () => { renderer.dispose(); };
+        return () => { 
+            cancelAnimationFrame(animId);
+            renderer.dispose(); 
+        };
     }, []);
     
     return (
         <div className="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center">
             <div ref={mountRef} />
             <div className="absolute bottom-20 text-center">
-                <div className="uppercase tracking-widest text-sky-400 font-bold text-lg mb-4">
-                    Initializing WHS Finders
-                </div>
+                <div className="uppercase tracking-widest text-sky-400 font-bold text-lg mb-4">Initializing WHS Finders</div>
                 <div className="loading-spinner mx-auto"></div>
             </div>
         </div>
     );
 };
 
-// Image Upload Component
 const ImageUpload = ({ onImageSelect, currentImage }) => {
     const [preview, setPreview] = useState(currentImage || null);
     const fileInputRef = useRef(null);
@@ -618,103 +525,69 @@ const ImageUpload = ({ onImageSelect, currentImage }) => {
     const handleFileChange = (e) => {
         const file = e.target.files[0];
         if (file) {
-            if (file.size > 5 * 1024 * 1024) {
-                alert('File size must be less than 5MB');
-                return;
-            }
-            
+            if (file.size > 5 * 1024 * 1024) { alert('File size must be less than 5MB'); return; }
             const reader = new FileReader();
-            reader.onloadend = () => {
-                setPreview(reader.result);
-                onImageSelect(reader.result);
-            };
+            reader.onloadend = () => { setPreview(reader.result); onImageSelect(reader.result); };
             reader.readAsDataURL(file);
         }
     };
     
-    const removeImage = () => {
-        setPreview(null);
-        onImageSelect(null);
-        if (fileInputRef.current) fileInputRef.current.value = '';
-    };
+    const removeImage = () => { setPreview(null); onImageSelect(null); if (fileInputRef.current) fileInputRef.current.value = ''; };
     
     return (
         <div className="space-y-3">
             <label className="text-xs font-bold uppercase text-slate-400">Photo (Optional)</label>
-            
             {preview ? (
                 <div className="relative image-preview h-48">
                     <img src={preview} alt="Preview" />
-                    <button
-                        type="button"
-                        onClick={removeImage}
-                        className="absolute top-3 right-3 bg-red-500 text-white p-2 rounded-full hover:bg-red-600 transition-colors"
-                    >
+                    <button type="button" onClick={removeImage} className="absolute top-3 right-3 bg-red-500 text-white p-2 rounded-full hover:bg-red-600 transition-colors">
                         <i className="ph-bold ph-trash"></i>
                     </button>
                 </div>
             ) : (
-                <div
-                    onClick={() => fileInputRef.current?.click()}
-                    className="border-2 border-dashed border-slate-600 rounded-xl p-8 text-center cursor-pointer hover:border-sky-500 transition-all hover:bg-slate-800/30"
-                >
+                <div onClick={() => fileInputRef.current?.click()} className="border-2 border-dashed border-slate-600 rounded-xl p-8 text-center cursor-pointer hover:border-sky-500 transition-all hover:bg-slate-800/30">
                     <i className="ph-bold ph-image text-4xl text-slate-500 mb-3 block"></i>
                     <p className="text-sm text-slate-400 mb-1">Click to upload image</p>
                     <p className="text-xs text-slate-600">PNG, JPG up to 5MB</p>
                 </div>
             )}
-            
-            <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="hidden"
-            />
+            <input ref={fileInputRef} type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
         </div>
     );
 };
 
-// Admin Dashboard Component
 const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
     const [filter, setFilter] = useState('all');
     const [selectedItem, setSelectedItem] = useState(null);
     
-    const filteredItems = items.filter(item => {
-        if (filter === 'all') return true;
-        return item.status === filter;
-    });
+    const filteredItems = useMemo(() => {
+        if (filter === 'all') return items;
+        return items.filter(item => item.status === filter);
+    }, [items, filter]);
     
-    const stats = {
-        total: items.length,
-        pending: items.filter(i => i.status === 'pending').length,
+    const stats = useMemo(() => ({
+        total:    items.length,
+        pending:  items.filter(i => i.status === 'pending').length,
         approved: items.filter(i => i.status === 'approved').length,
-        claimed: items.filter(i => i.status === 'claimed').length,
-    };
+        claimed:  items.filter(i => i.status === 'claimed').length,
+    }), [items]);
     
     return (
         <div className="min-h-screen bg-slate-950 p-4 md:p-12 overflow-y-auto animate-in grid-pattern">
             <div className="max-w-7xl mx-auto">
-                {/* Header */}
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-12">
                     <div>
                         <h1 className="text-4xl md:text-5xl font-black tracking-tighter font-display">
                             ADMIN<span className="text-sky-500">DASH</span>
                         </h1>
-                        <p className="text-slate-500 font-bold text-xs uppercase tracking-widest mt-1">
-                            Inventory Management System
-                        </p>
+                        <p className="text-slate-500 font-bold text-xs uppercase tracking-widest mt-1">Inventory Management System</p>
                     </div>
-                    <button 
-                        onClick={onLogout} 
-                        className="bg-red-500/10 text-red-500 px-8 py-3 rounded-2xl font-bold hover:bg-red-500/20 transition-all border border-red-500/20"
-                    >
+                    <button onClick={onLogout} className="bg-red-500/10 text-red-500 px-8 py-3 rounded-2xl font-bold hover:bg-red-500/20 transition-all border border-red-500/20">
                         <i className="ph-bold ph-sign-out mr-2"></i>LOGOUT
                     </button>
                 </div>
 
-                {/* Stats Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 md:gap-6 mb-10">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6 mb-10">
                     <div className="stats-card glass-card p-6 md:p-8 rounded-[2rem] border-l-sky-500">
                         <div className="flex items-center justify-between mb-2">
                             <span className="text-slate-400 text-xs font-black uppercase">Total Items</span>
@@ -722,7 +595,6 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
                         </div>
                         <span className="text-4xl md:text-5xl font-black text-white">{stats.total}</span>
                     </div>
-                    
                     <div className="stats-card glass-card p-6 md:p-8 rounded-[2rem] border-l-yellow-500">
                         <div className="flex items-center justify-between mb-2">
                             <span className="text-slate-400 text-xs font-black uppercase">Pending</span>
@@ -730,7 +602,6 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
                         </div>
                         <span className="text-4xl md:text-5xl font-black text-white">{stats.pending}</span>
                     </div>
-                    
                     <div className="stats-card glass-card p-6 md:p-8 rounded-[2rem] border-l-green-500">
                         <div className="flex items-center justify-between mb-2">
                             <span className="text-slate-400 text-xs font-black uppercase">Approved</span>
@@ -738,7 +609,6 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
                         </div>
                         <span className="text-4xl md:text-5xl font-black text-white">{stats.approved}</span>
                     </div>
-                    
                     <div className="stats-card glass-card p-6 md:p-8 rounded-[2rem] border-l-purple-500">
                         <div className="flex items-center justify-between mb-2">
                             <span className="text-slate-400 text-xs font-black uppercase">Claimed</span>
@@ -748,20 +618,17 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
                     </div>
                 </div>
 
-                {/* Filters */}
                 <div className="flex gap-3 mb-8 overflow-x-auto pb-2">
                     {['all', 'pending', 'approved', 'claimed'].map(f => (
-                        <button
-                            key={f}
-                            onClick={() => setFilter(f)}
-                            className={`filter-chip ${filter === f ? 'active' : ''}`}
-                        >
+                        <button key={f} onClick={() => setFilter(f)} className={`filter-chip ${filter === f ? 'active' : ''}`}>
                             {f.charAt(0).toUpperCase() + f.slice(1)}
+                            <span className="ml-2 opacity-60 text-xs">
+                                ({f === 'all' ? stats.total : stats[f]})
+                            </span>
                         </button>
                     ))}
                 </div>
 
-                {/* Items Table */}
                 <div className="glass-card rounded-[2.5rem] overflow-hidden border border-white/5">
                     <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse min-w-[800px]">
@@ -777,61 +644,46 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-white/5">
+                                {filteredItems.length === 0 && (
+                                    <tr>
+                                        <td colSpan="7" className="p-10 text-center text-slate-500 font-semibold">
+                                            No items match this filter.
+                                        </td>
+                                    </tr>
+                                )}
                                 {filteredItems.map(item => (
                                     <tr key={item.id} className="hover:bg-white/5 transition-colors">
                                         <td className="p-4 md:p-6">
                                             <div className="flex items-center gap-3">
-                                                {item.image && (
-                                                    <img src={item.image} alt="" className="w-12 h-12 rounded-lg object-cover" />
-                                                )}
+                                                {item.image && <img src={item.image} alt="" className="w-12 h-12 rounded-lg object-cover" />}
                                                 <span className="font-bold text-white">{item.name}</span>
                                             </div>
                                         </td>
                                         <td className="p-4 md:p-6">
-                                            <span className="px-3 py-1 bg-sky-500/10 text-sky-400 rounded-lg text-xs font-bold">
-                                                {item.category}
-                                            </span>
+                                            <span className="px-3 py-1 bg-sky-500/10 text-sky-400 rounded-lg text-xs font-bold">{item.category}</span>
                                         </td>
                                         <td className="p-4 md:p-6 text-slate-300 text-sm">{item.location_label}</td>
                                         <td className="p-4 md:p-6 text-slate-400 text-sm">{item.date_found}</td>
                                         <td className="p-4 md:p-6">
-                                            <span className={`badge badge-${item.status}`}>
-                                                {item.status}
-                                            </span>
+                                            <span className={`badge badge-${item.status}`}>{item.status}</span>
                                         </td>
                                         <td className="p-4 md:p-6 text-slate-300 text-sm">{item.finder_name}</td>
                                         <td className="p-4 md:p-6">
                                             <div className="flex gap-2 justify-end">
                                                 {item.status === 'pending' && (
                                                     <>
-                                                        <button 
-                                                            onClick={() => onApprove(item.id)}
-                                                            className="text-green-500 hover:text-green-400 p-2 rounded-lg hover:bg-green-500/10 transition-all"
-                                                            title="Approve"
-                                                        >
+                                                        <button onClick={() => onApprove(item.id)} className="text-green-500 hover:text-green-400 p-2 rounded-lg hover:bg-green-500/10 transition-all" title="Approve">
                                                             <i className="ph-bold ph-check text-lg"></i>
                                                         </button>
-                                                        <button 
-                                                            onClick={() => onReject(item.id)}
-                                                            className="text-yellow-500 hover:text-yellow-400 p-2 rounded-lg hover:bg-yellow-500/10 transition-all"
-                                                            title="Reject"
-                                                        >
+                                                        <button onClick={() => onReject(item.id)} className="text-yellow-500 hover:text-yellow-400 p-2 rounded-lg hover:bg-yellow-500/10 transition-all" title="Reject">
                                                             <i className="ph-bold ph-x text-lg"></i>
                                                         </button>
                                                     </>
                                                 )}
-                                                <button 
-                                                    onClick={() => setSelectedItem(item)}
-                                                    className="text-sky-500 hover:text-sky-400 p-2 rounded-lg hover:bg-sky-500/10 transition-all"
-                                                    title="View Details"
-                                                >
+                                                <button onClick={() => setSelectedItem(item)} className="text-sky-500 hover:text-sky-400 p-2 rounded-lg hover:bg-sky-500/10 transition-all" title="View Details">
                                                     <i className="ph-bold ph-eye text-lg"></i>
                                                 </button>
-                                                <button 
-                                                    onClick={() => onDelete(item.id)}
-                                                    className="text-red-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all"
-                                                    title="Delete"
-                                                >
+                                                <button onClick={() => onDelete(item.id)} className="text-red-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all" title="Delete">
                                                     <i className="ph-bold ph-trash text-lg"></i>
                                                 </button>
                                             </div>
@@ -844,7 +696,6 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
                 </div>
             </div>
             
-            {/* Item Details Modal */}
             {selectedItem && (
                 <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-6" onClick={() => setSelectedItem(null)}>
                     <div className="glass-card w-full max-w-2xl p-8 rounded-[2rem] animate-in max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
@@ -853,21 +704,14 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
                                 <span className={`badge badge-${selectedItem.status} mb-3`}>{selectedItem.status}</span>
                                 <h3 className="text-3xl font-bold font-display">{selectedItem.name}</h3>
                             </div>
-                            <button onClick={() => setSelectedItem(null)} className="text-slate-400 hover:text-white">
-                                <i className="ph-bold ph-x text-2xl"></i>
-                            </button>
+                            <button onClick={() => setSelectedItem(null)} className="text-slate-400 hover:text-white"><i className="ph-bold ph-x text-2xl"></i></button>
                         </div>
-                        
-                        {selectedItem.image && (
-                            <img src={selectedItem.image} alt={selectedItem.name} className="w-full h-64 object-cover rounded-xl mb-6" />
-                        )}
-                        
+                        {selectedItem.image && <img src={selectedItem.image} alt={selectedItem.name} className="w-full h-64 object-cover rounded-xl mb-6" />}
                         <div className="space-y-4">
                             <div>
                                 <label className="text-xs font-bold uppercase text-slate-400 block mb-2">Description</label>
                                 <p className="text-slate-300">{selectedItem.description}</p>
                             </div>
-                            
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
                                     <label className="text-xs font-bold uppercase text-slate-400 block mb-2">Category</label>
@@ -878,23 +722,18 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
                                     <p className="text-white font-semibold">{selectedItem.date_found}</p>
                                 </div>
                             </div>
-                            
                             <div>
                                 <label className="text-xs font-bold uppercase text-slate-400 block mb-2">Location</label>
                                 <p className="text-white font-semibold">{selectedItem.location_label}</p>
                             </div>
-                            
                             <div className="border-t border-white/10 pt-4 mt-4">
                                 <label className="text-xs font-bold uppercase text-slate-400 block mb-2">Finder Information</label>
                                 <p className="text-white font-semibold">{selectedItem.finder_name}</p>
                                 <p className="text-slate-400 text-sm">{selectedItem.finder_contact}</p>
                             </div>
-                            
                             {selectedItem.claims && selectedItem.claims.length > 0 && (
                                 <div className="border-t border-white/10 pt-4 mt-4">
-                                    <label className="text-xs font-bold uppercase text-slate-400 block mb-3">
-                                        Claims ({selectedItem.claims.length})
-                                    </label>
+                                    <label className="text-xs font-bold uppercase text-slate-400 block mb-3">Claims ({selectedItem.claims.length})</label>
                                     <div className="space-y-3">
                                         {selectedItem.claims.map((claim, idx) => (
                                             <div key={idx} className="bg-white/5 p-4 rounded-xl">
@@ -914,7 +753,6 @@ const AdminPage = ({ items, onLogout, onApprove, onReject, onDelete }) => {
     );
 };
 
-// Map Scene Component
 const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop }) => {
     const mountRef = useRef(null);
     const labelRef = useRef(null);
@@ -935,6 +773,8 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         renderer.setSize(window.innerWidth, window.innerHeight);
         mountRef.current.appendChild(renderer.domElement);
         
+        const OrbitControls = THREE.OrbitControls || window.OrbitControls;
+        if (!OrbitControls) throw new Error("OrbitControls failed to load");
         const controls = new OrbitControls(camera, renderer.domElement);
         controls.enableDamping = true;
         controls.dampingFactor = 0.05;
@@ -942,28 +782,25 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         controls.minDistance = 100;
         controls.maxDistance = 800;
 
+        const cosLat = Math.cos(config.CENTER_LAT * Math.PI / 180);
         const project = (lat, lng) => ({
-            x: (lng - config.CENTER_LNG) * (config.MAP_SCALE * Math.cos(config.CENTER_LAT * Math.PI / 180)),
+            x: (lng - config.CENTER_LNG) * (config.MAP_SCALE * cosLat),
             z: -(lat - config.CENTER_LAT) * config.MAP_SCALE
         });
-
         const unproject = (x, z) => ({
             lat: (z / -config.MAP_SCALE) + config.CENTER_LAT,
-            lng: (x / (config.MAP_SCALE * Math.cos(config.CENTER_LAT * Math.PI / 180))) + config.CENTER_LNG
+            lng: (x / (config.MAP_SCALE * cosLat)) + config.CENTER_LNG
         });
 
-        // Lighting
         scene.add(new THREE.AmbientLight(0xffffff, 0.6));
         const mainLight = new THREE.DirectionalLight(0x0ea5e9, 1.2);
         mainLight.position.set(100, 200, 100);
         scene.add(mainLight);
-        
         const fillLight = new THREE.DirectionalLight(0x2563eb, 0.5);
         fillLight.position.set(-100, 100, -100);
         scene.add(fillLight);
         
-        // Grid and Ground
-        const grid = new THREE.GridHelper(2000, 100, 0x1e293b, 0x0f172a);
+        scene.add(new THREE.GridHelper(2000, 100, 0x1e293b, 0x0f172a));
         const groundPlane = new THREE.Mesh(
             new THREE.PlaneGeometry(5000, 5000), 
             new THREE.MeshBasicMaterial({ visible: false })
@@ -971,114 +808,64 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         groundPlane.rotation.x = -Math.PI / 2;
         groundPlane.name = "GROUND";
         scene.add(groundPlane);
-        scene.add(grid);
 
-        // Buildings
         const bMat = new THREE.MeshStandardMaterial({ 
-            color: 0x1e293b, 
-            emissive: 0x0ea5e9, 
-            emissiveIntensity: 0.15,
-            roughness: 0.8,
-            metalness: 0.2
+            color: 0x1e293b, emissive: 0x0ea5e9, emissiveIntensity: 0.15, roughness: 0.8, metalness: 0.2
         });
         
         config.BUILDINGS.forEach(b => {
             const { x, z } = project(b.lat, b.lng);
             const mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), bMat);
-            mesh.position.set(x, b.h/2, z);
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
+            mesh.position.set(x, b.h / 2, z);
             scene.add(mesh);
-            
-            // Building edge glow
             const edges = new THREE.EdgesGeometry(mesh.geometry);
-            const line = new THREE.LineSegments(
-                edges,
-                new THREE.LineBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.3 })
-            );
-            mesh.add(line);
+            mesh.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.3 })));
         });
 
-        // Target Ring
-        const ringMat = new THREE.MeshBasicMaterial({ 
-            color: 0x22d3ee, 
-            side: THREE.DoubleSide, 
-            transparent: true, 
-            opacity: 0.8 
-        });
-        const targetRing = new THREE.Mesh(new THREE.RingGeometry(8, 10, 32), ringMat);
+        const targetRing = new THREE.Mesh(
+            new THREE.RingGeometry(8, 10, 32),
+            new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+        );
         targetRing.rotation.x = -Math.PI / 2;
         targetRing.position.y = 2;
         targetRing.visible = false;
         scene.add(targetRing);
         targetRingRef.current = targetRing;
 
-        // Enhanced Pin Creation
-        const createPin = (color, isGhost = false) => {
+        const createPin = (color) => {
             const group = new THREE.Group();
-            
-            const head = new THREE.Mesh(
+            group.add(new THREE.Mesh(
                 new THREE.SphereGeometry(5, 16, 16),
-                new THREE.MeshStandardMaterial({ 
-                    color: color, 
-                    emissive: color, 
-                    emissiveIntensity: 0.6,
-                    depthTest: false,
-                    roughness: 0.3,
-                    metalness: 0.7
-                })
-            );
-            
+                new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.7 })
+            ));
             const tip = new THREE.Mesh(
                 new THREE.ConeGeometry(2, 8, 16),
-                new THREE.MeshStandardMaterial({ 
-                    color: color, 
-                    depthTest: false,
-                    roughness: 0.3,
-                    metalness: 0.5
-                })
+                new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.5 })
             );
-            
-            // Glow ring
-            const glowRing = new THREE.Mesh(
-                new THREE.RingGeometry(6, 7, 32),
-                new THREE.MeshBasicMaterial({
-                    color: color,
-                    transparent: true,
-                    opacity: 0.3,
-                    side: THREE.DoubleSide
-                })
-            );
-            glowRing.rotation.x = -Math.PI / 2;
-            
-            head.position.y = 8;
             tip.rotation.x = Math.PI;
             tip.position.y = 2;
-            
-            group.add(head);
             group.add(tip);
-            group.add(glowRing);
+
+            const glow = new THREE.Mesh(
+                new THREE.RingGeometry(6, 7, 32),
+                new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, side: THREE.DoubleSide })
+            );
+            glow.rotation.x = -Math.PI / 2;
+            group.add(glow);
+
+            group.children[0].position.y = 8;
             group.renderOrder = 999;
-            
             return group;
         };
 
         pinsRef.current = [];
         labelsRef.current = [];
 
-        // Building Labels
         config.BUILDINGS.forEach(b => {
             const { x, z } = project(b.lat, b.lng);
-            if(b.name) {
-                labelsRef.current.push({ 
-                    text: b.name, 
-                    pos: new THREE.Vector3(x, b.h + 10, z),
-                    isBuilding: true
-                });
-            }
+            if (b.name) labelsRef.current.push({ text: b.name, pos: new THREE.Vector3(x, b.h + 10, z), isBuilding: true });
         });
 
-        // Item Pins
         items.forEach((item) => {
             const { x, z } = project(item.latitude, item.lng);
             const pinColor = item.status === 'claimed' ? 0x6366f1 : 0x38bdf8;
@@ -1087,18 +874,12 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
             pinGroup.userData = { item };
             scene.add(pinGroup);
             pinsRef.current.push(pinGroup);
-            labelsRef.current.push({ 
-                text: item.name, 
-                pos: new THREE.Vector3(x, 55, z), 
-                isItem: true, 
-                item: item 
-            });
+            labelsRef.current.push({ text: item.name, pos: new THREE.Vector3(x, 55, z), isItem: true, item });
         });
 
-        // Ghost Pin
         if (ghostPin) {
             const { x, z } = project(ghostPin.lat, ghostPin.lng);
-            const ghost = createPin(0xfacc15, true);
+            const ghost = createPin(0xfacc15);
             ghost.position.set(x, 40, z);
             scene.add(ghost);
             gsap.from(ghost.position, { y: 150, duration: 0.8, ease: "bounce.out" });
@@ -1109,17 +890,11 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         const mouse = new THREE.Vector2();
 
         const onMouseMove = (e) => {
-            if (!isPinningMode) {
-                document.body.style.cursor = 'default';
-                targetRingRef.current.visible = false;
-                return;
-            }
-            
+            if (!isPinningMode) { document.body.style.cursor = 'default'; targetRingRef.current.visible = false; return; }
             mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
             mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
             raycaster.setFromCamera(mouse, camera);
             const intersects = raycaster.intersectObject(groundPlane);
-            
             if (intersects.length > 0) {
                 targetRingRef.current.visible = true;
                 targetRingRef.current.position.set(intersects[0].point.x, 2, intersects[0].point.z);
@@ -1128,33 +903,21 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         };
 
         const onClick = (e) => {
-            const isLabel = e.target.classList.contains('map-label');
-            const isCanvas = e.target.tagName === 'CANVAS';
-            
-            if (!isLabel && !isCanvas) return;
-
+            if (e.target.tagName !== 'CANVAS' && !e.target.classList.contains('map-label')) return;
             mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
             mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
             raycaster.setFromCamera(mouse, camera);
 
             if (isPinningMode) {
                 const intersects = raycaster.intersectObject(groundPlane);
-                if (intersects.length > 0) {
-                    onPinDrop(unproject(intersects[0].point.x, intersects[0].point.z));
-                }
+                if (intersects.length > 0) onPinDrop(unproject(intersects[0].point.x, intersects[0].point.z));
             } else {
                 const clickableObjects = pinsRef.current.flatMap(g => g.children);
                 const hits = raycaster.intersectObjects(clickableObjects);
-                
                 if (hits.length > 0) {
-                    const clickedObject = hits[0].object;
-                    let current = clickedObject;
-                    while (current.parent && !current.userData.item) {
-                        current = current.parent;
-                    }
-                    if (current.userData.item) {
-                        onSelect(current.userData.item);
-                    }
+                    let current = hits[0].object;
+                    while (current.parent && !current.userData.item) current = current.parent;
+                    if (current.userData.item) onSelect(current.userData.item);
                 }
             }
         };
@@ -1162,13 +925,13 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
         window.addEventListener('mousemove', onMouseMove);
         window.addEventListener('click', onClick);
 
+        let animId;
         const animate = () => {
-            requestAnimationFrame(animate);
+            animId = requestAnimationFrame(animate);
             controls.update();
-
             const time = performance.now() * 0.002;
 
-            if(targetRingRef.current && isPinningMode) {
+            if (targetRingRef.current && isPinningMode) {
                 const s = 1 + Math.sin(time * 3) * 0.15;
                 targetRingRef.current.scale.set(s, s, s);
                 targetRingRef.current.rotation.z = time * 0.5;
@@ -1177,13 +940,8 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
             pinsRef.current.forEach((p, i) => { 
                 p.position.y = 40 + Math.sin(time + i * 0.5) * 5; 
                 p.rotation.y += 0.02;
-                
-                // Pulse glow
                 const glow = p.children[2];
-                if (glow) {
-                    const scale = 1 + Math.sin(time * 2 + i) * 0.3;
-                    glow.scale.set(scale, scale, scale);
-                }
+                if (glow) { const sc = 1 + Math.sin(time * 2 + i) * 0.3; glow.scale.set(sc, sc, sc); }
             });
 
             if (labelRef.current) {
@@ -1193,30 +951,22 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
                     if (v.z < 1 && Math.abs(v.x) < 0.95 && Math.abs(v.y) < 0.95) {
                         const el = document.createElement('div');
                         el.className = 'map-label';
-                        el.style.left = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`;
-                        el.style.top = `${-(v.y * 0.5 - 0.5) * window.innerHeight}px`;
+                        el.style.left  = `${(v.x * 0.5 + 0.5) * window.innerWidth}px`;
+                        el.style.top   = `${-(v.y * 0.5 - 0.5) * window.innerHeight}px`;
                         el.style.zIndex = l.isItem ? "10" : "1";
                         el.textContent = l.text;
-                        
                         if (l.isItem) {
                             el.style.borderColor = l.item.status === 'claimed' ? '#6366f1' : '#38bdf8';
-                            el.style.background = l.item.status === 'claimed' 
-                                ? 'rgba(99, 102, 241, 0.9)' 
-                                : 'rgba(14, 165, 233, 0.9)';
+                            el.style.background  = l.item.status === 'claimed' ? 'rgba(99,102,241,0.9)' : 'rgba(14,165,233,0.9)';
                             el.style.cursor = 'pointer';
-                            el.onclick = (e) => { 
-                                e.stopPropagation(); 
-                                onSelect(l.item); 
-                            };
+                            el.onclick = (e) => { e.stopPropagation(); onSelect(l.item); };
                         } else if (l.isBuilding) {
                             el.style.opacity = '0.7';
                         }
-                        
                         labelRef.current.appendChild(el);
                     }
                 });
             }
-            
             renderer.render(scene, camera);
         };
         animate();
@@ -1226,17 +976,15 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
             camera.updateProjectionMatrix();
             renderer.setSize(window.innerWidth, window.innerHeight);
         };
-        
         window.addEventListener('resize', handleResize);
 
         return () => {
+            cancelAnimationFrame(animId);
             window.removeEventListener('mousemove', onMouseMove);
             window.removeEventListener('click', onClick);
             window.removeEventListener('resize', handleResize);
             renderer.dispose();
-            if(mountRef.current && mountRef.current.contains(renderer.domElement)) {
-                mountRef.current.removeChild(renderer.domElement);
-            }
+            if (mountRef.current && mountRef.current.contains(renderer.domElement)) mountRef.current.removeChild(renderer.domElement);
         };
     }, [config, items, ghostPin, isPinningMode]);
 
@@ -1248,18 +996,10 @@ const MapScene = ({ config, items, ghostPin, isPinningMode, onSelect, onPinDrop 
     );
 };
 
-// Claim Form Component
 const ClaimForm = ({ item, onClose, onSubmit }) => {
-    const [formData, setFormData] = useState({
-        claimer_name: '',
-        claimer_contact: '',
-        verification_info: ''
-    });
+    const [formData, setFormData] = useState({ claimer_name: '', claimer_contact: '', verification_info: '' });
     
-    const handleSubmit = (e) => {
-        e.preventDefault();
-        onSubmit(item.id, formData);
-    };
+    const handleSubmit = (e) => { e.preventDefault(); onSubmit(item.id, formData); };
     
     return (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-6" onClick={onClose}>
@@ -1269,63 +1009,28 @@ const ClaimForm = ({ item, onClose, onSubmit }) => {
                         <h3 className="text-2xl font-bold font-display mb-1">Claim Item</h3>
                         <p className="text-slate-400 text-sm">{item.name}</p>
                     </div>
-                    <button onClick={onClose} className="text-slate-400 hover:text-white">
-                        <i className="ph-bold ph-x text-2xl"></i>
-                    </button>
+                    <button onClick={onClose} className="text-slate-400 hover:text-white"><i className="ph-bold ph-x text-2xl"></i></button>
                 </div>
                 
                 <form onSubmit={handleSubmit} className="space-y-5">
                     <div className="space-y-2">
                         <label className="text-xs font-bold uppercase text-slate-400">Your Name</label>
-                        <input 
-                            value={formData.claimer_name}
-                            onChange={(e) => setFormData({...formData, claimer_name: e.target.value})}
-                            required 
-                            className="w-full p-4 rounded-xl outline-none" 
-                            placeholder="John Doe"
-                        />
+                        <input value={formData.claimer_name} onChange={(e) => setFormData({...formData, claimer_name: e.target.value})} required className="w-full p-4 rounded-xl outline-none" placeholder="John Doe" />
                     </div>
-
                     <div className="space-y-2">
                         <label className="text-xs font-bold uppercase text-slate-400">Contact (Email or Phone)</label>
-                        <input 
-                            value={formData.claimer_contact}
-                            onChange={(e) => setFormData({...formData, claimer_contact: e.target.value})}
-                            required 
-                            className="w-full p-4 rounded-xl outline-none" 
-                            placeholder="john@example.com"
-                        />
+                        <input value={formData.claimer_contact} onChange={(e) => setFormData({...formData, claimer_contact: e.target.value})} required className="w-full p-4 rounded-xl outline-none" placeholder="john@whs.edu" />
                     </div>
-
                     <div className="space-y-2">
                         <label className="text-xs font-bold uppercase text-slate-400">
                             Verification Details
                             <span className="text-slate-600 normal-case text-xs ml-2">(Describe the item to prove ownership)</span>
                         </label>
-                        <textarea 
-                            value={formData.verification_info}
-                            onChange={(e) => setFormData({...formData, verification_info: e.target.value})}
-                            required 
-                            rows="4" 
-                            className="w-full p-4 rounded-xl outline-none" 
-                            placeholder="e.g., It has my name engraved on the back, serial number 12345..."
-                        ></textarea>
+                        <textarea value={formData.verification_info} onChange={(e) => setFormData({...formData, verification_info: e.target.value})} required rows="4" className="w-full p-4 rounded-xl outline-none" placeholder="e.g., It has my name engraved on the back, serial number 12345..."></textarea>
                     </div>
-                    
                     <div className="flex gap-3 pt-4">
-                        <button 
-                            type="button" 
-                            onClick={onClose}
-                            className="flex-1 btn-secondary py-4 rounded-2xl font-bold"
-                        >
-                            Cancel
-                        </button>
-                        <button 
-                            type="submit" 
-                            className="flex-1 btn-primary py-4 rounded-2xl font-bold"
-                        >
-                            Submit Claim
-                        </button>
+                        <button type="button" onClick={onClose} className="flex-1 btn-secondary py-4 rounded-2xl font-bold">Cancel</button>
+                        <button type="submit" className="flex-1 btn-primary py-4 rounded-2xl font-bold text-white">Submit Claim</button>
                     </div>
                 </form>
             </div>
@@ -1333,101 +1038,32 @@ const ClaimForm = ({ item, onClose, onSubmit }) => {
     );
 };
 
-// Main App Component
 const App = () => {
     const [loading, setLoading] = useState(true);
-    const [config, setConfig] = useState(null);
-    const [items, setItems] = useState([]);
+    const [items, setItems] = useState(INITIAL_ITEMS);
     const [notifications, setNotifications] = useState([]);
     
-    // Admin states
     const [isAdmin, setIsAdmin] = useState(false);
     const [showLogin, setShowLogin] = useState(false);
     const [password, setPassword] = useState("");
     
-    // Main app states
     const [view, setView] = useState('home');
     const [ghostPin, setGhostPin] = useState(null);
     const [selected, setSelected] = useState(null);
+    const [showClaimForm, setShowClaimForm] = useState(false);
     const [searchQuery, setSearchQuery] = useState("");
     const [categoryFilter, setCategoryFilter] = useState('all');
-    const [showClaimForm, setShowClaimForm] = useState(false);
     
-    // Form states
-    const [reportForm, setReportForm] = useState({
-        name: '',
-        category: 'Electronics',
-        description: '',
-        image: null,
-        finder_name: '',
-        finder_contact: ''
-    });
+    const [reportForm, setReportForm] = useState({ name: '', category: 'Electronics', description: '', image: null, finder_name: '', finder_contact: '' });
 
     const addNotification = (message, type = 'success') => {
-        const id = Date.now();
-        setNotifications(prev => [...prev, { id, message, type }]);
+        setNotifications(prev => [...prev, { id: Date.now() + Math.random(), message, type }]);
     };
-
-    const removeNotification = (id) => {
-        setNotifications(prev => prev.filter(n => n.id !== id));
-    };
-
-    const fetchData = async () => {
-        try {
-            if (USE_MOCK_DATA) {
-                const [configData, itemsData] = await Promise.all([
-                    mockAPI.getConfig(),
-                    mockAPI.getItems()
-                ]);
-                setConfig(configData);
-                setItems(itemsData);
-            } else {
-                const [cRes, iRes] = await Promise.all([
-                    fetch(`${API_URL}/api/mapconfig`),
-                    fetch(`${API_URL}/items`)
-                ]);
-                const configData = await cRes.json();
-                const itemsData = await iRes.json();
-                
-                // Normalize backend data to match frontend expectations
-                // NEW CODE - properly converts is_approved to status
-                const normalizedItems = itemsData.map(item => {
-                    let status = 'pending';
-                    if (item.status) {
-                        status = item.status; // Use if already exists
-                    } else if (item.is_approved === true) {
-                        // Check for claims to determine claimed vs approved
-                        status = (item.claims && item.claims.length > 0) ? 'claimed' : 'approved';
-                    } else if (item.is_approved === false) {
-                        status = 'pending';
-                    }
-                    
-                    return {
-                        ...item,
-                        lng: item.lng || item.longitude,
-                        claims: item.claims || [],
-                        status: status // Now properly set!
-                    };
-                });
-                
-                setConfig(configData);
-                setItems(normalizedItems);
-            }
-        } catch (e) { 
-            console.error("Backend error:", e);
-            addNotification("Failed to load data. Using demo mode.", "error");
-        }
-    };
-
-    useEffect(() => { 
-        fetchData(); 
-    }, []);
+    const removeNotification = (id) => setNotifications(prev => prev.filter(n => n.id !== id));
 
     const filteredItems = useMemo(() => {
         return items.filter(item => {
-            // Only show approved items to regular users
-            if (!isAdmin && item.status !== 'approved') return false;
-            
+            if (!isAdmin && item.status === 'pending') return false;
             const query = searchQuery.toLowerCase();
             const matchesSearch = (
                 item.name.toLowerCase().includes(query) ||
@@ -1435,227 +1071,115 @@ const App = () => {
                 item.description.toLowerCase().includes(query) ||
                 item.location_label.toLowerCase().includes(query)
             );
-            
             const matchesCategory = categoryFilter === 'all' || item.category === categoryFilter;
-            
             return matchesSearch && matchesCategory;
         });
     }, [items, searchQuery, categoryFilter, isAdmin]);
 
     const categories = ['Electronics', 'Clothing', 'Bags', 'Books', 'Keys', 'Jewelry', 'Sports Equipment', 'Other'];
 
-    const startPinning = () => {
-        setGhostPin(null); 
-        setSelected(null);
-        setView('pinning');
+    const handleApprove = (itemId) => {
+        setItems(prev => prev.map(item => item.id === itemId ? { ...item, status: 'approved' } : item));
+        addNotification("Item approved and published to the map.", "success");
     };
 
-    const handlePinDrop = (coords) => {
-        setGhostPin(coords);
-        setView('report'); 
+    const handleReject = (itemId) => {
+        if (!confirm("Reject and remove this item?")) return;
+        setItems(prev => prev.filter(item => item.id !== itemId));
+        addNotification("Item rejected and removed.", "info");
     };
 
-    const handleReport = async (e) => {
+    const handleDelete = (itemId) => {
+        if (!confirm("Permanently delete this item?")) return;
+        setItems(prev => prev.filter(item => item.id !== itemId));
+        addNotification("Item deleted.", "info");
+    };
+
+    const startPinning = () => { setGhostPin(null); setSelected(null); setView('pinning'); };
+
+    const handlePinDrop = (coords) => { setGhostPin(coords); setView('report'); };
+
+    const handleReport = (e) => {
         e.preventDefault();
         if (!ghostPin) return;
 
-        const submitData = {
-            ...reportForm,
+        const newItem = {
+            id: Date.now(),
+            name: reportForm.name,
+            category: reportForm.category,
+            description: reportForm.description,
+            image: reportForm.image,
             latitude: ghostPin.lat,
-            longitude: ghostPin.lng,
+            lng: ghostPin.lng,
             location_label: "Map Pin",
             date_found: new Date().toISOString().split('T')[0],
             status: 'pending',
+            finder_name: reportForm.finder_name,
+            finder_contact: reportForm.finder_contact,
             claims: []
         };
 
-        try {
-            if (USE_MOCK_DATA) {
-                const result = await mockAPI.reportItem(submitData);
-                // Add the new item to state with a unique ID
-                const newItem = {
-                    ...submitData,
-                    id: result.id,
-                    lng: submitData.longitude
-                };
-                setItems(prevItems => [...prevItems, newItem]);
-            } else {
-                const response = await fetch(`${API_URL}/items/report`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(submitData)
-                });
-                
-                if (!response.ok) {
-                    throw new Error(`Backend error: ${response.status}`);
-                }
-                
-                // Fetch fresh data from backend
-                fetchData();
-            }
-            
-            setGhostPin(null);
-            setView('home');
-            setReportForm({
-                name: '',
-                category: 'Electronics',
-                description: '',
-                image: null,
-                finder_name: '',
-                finder_contact: ''
-            });
-            addNotification("Item reported successfully! It will appear after admin approval.", "success");
-        } catch (err) {
-            console.error("Failed to submit", err);
-            addNotification("Failed to submit report. Please try again.", "error");
-        }
+        setItems(prev => [...prev, newItem]);
+        setGhostPin(null);
+        setView('home');
+        setReportForm({ name: '', category: 'Electronics', description: '', image: null, finder_name: '', finder_contact: '' });
+        addNotification("Item reported! It will appear after admin approval.", "success");
     };
 
-    const handleClaim = async (itemId, claimData) => {
-        try {
-            if (USE_MOCK_DATA) {
-                await mockAPI.submitClaim(itemId, claimData);
-            } else {
-                await fetch(`${API_URL}/items/${itemId}/claim`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(claimData)
-                });
-            }
-            
-            setShowClaimForm(false);
-            setSelected(null);
-            addNotification("Claim submitted! The finder will be notified.", "success");
-            fetchData();
-        } catch (err) {
-            console.error("Failed to submit claim", err);
-            addNotification("Failed to submit claim. Please try again.", "error");
-        }
+    const handleClaim = (itemId, claimData) => {
+        setItems(prev => prev.map(item => {
+            if (item.id !== itemId) return item;
+            return {
+                ...item,
+                status: 'claimed',
+                claims: [...(item.claims || []), claimData]
+            };
+        }));
+        setShowClaimForm(false);
+        setSelected(null);
+        addNotification("Claim submitted! The finder will be notified.", "success");
     };
 
     const handleLogin = (e) => {
         e.preventDefault();
         if (password === "admin123") {
-            setIsAdmin(true);
-            setShowLogin(false);
-            addNotification("Admin access granted", "success");
-            setPassword("");
+            setIsAdmin(true); setShowLogin(false); setPassword("");
+            addNotification("Admin access granted.", "success");
         } else {
-            addNotification("Invalid password", "error");
-            setPassword("");
+            addNotification("Invalid password.", "error"); setPassword("");
         }
     };
 
-    const handleApprove = async (itemId) => {
-        try {
-            if (USE_MOCK_DATA) {
-                await mockAPI.updateItem(itemId, { status: 'approved' });
-                // Update local state using functional update to avoid stale closure
-                setItems(prevItems => prevItems.map(item => 
-                    item.id === itemId ? { ...item, status: 'approved' } : item
-                ));
-            } else {
-                const response = await fetch(`${API_URL}/items/${itemId}/approve`, { method: 'POST' });
-                if (!response.ok) {
-                    throw new Error(`Backend error: ${response.status}`);
-                }
-                // Fetch fresh data from backend
-                fetchData();
-            }
-            
-            addNotification("Item approved and published", "success");
-        } catch (err) {
-            console.error("Failed to approve", err);
-            addNotification("Failed to approve item", "error");
-        }
-    };
-
-    const handleReject = async (itemId) => {
-        if (confirm("Are you sure you want to reject this item?")) {
-            try {
-                if (USE_MOCK_DATA) {
-                    await mockAPI.deleteItem(itemId);
-                    // Update local state using functional update to avoid stale closure
-                    setItems(prevItems => prevItems.filter(item => item.id !== itemId));
-                } else {
-                    const response = await fetch(`${API_URL}/items/${itemId}`, { method: 'DELETE' });
-                    if (!response.ok) {
-                        throw new Error(`Backend error: ${response.status}`);
-                    }
-                    // Fetch fresh data from backend
-                    fetchData();
-                }
-                
-                addNotification("Item rejected and removed", "info");
-            } catch (err) {
-                console.error("Failed to reject", err);
-                addNotification("Failed to reject item", "error");
-            }
-        }
-    };
-
-    const handleDelete = async (itemId) => {
-        if (confirm("Are you sure you want to delete this item?")) {
-            try {
-                if (USE_MOCK_DATA) {
-                    await mockAPI.deleteItem(itemId);
-                    // Update local state using functional update to avoid stale closure
-                    setItems(prevItems => prevItems.filter(item => item.id !== itemId));
-                } else {
-                    const response = await fetch(`${API_URL}/items/${itemId}`, { method: 'DELETE' });
-                    if (!response.ok) {
-                        throw new Error(`Backend error: ${response.status}`);
-                    }
-                    // Fetch fresh data from backend
-                    fetchData();
-                }
-                
-                addNotification("Item deleted successfully", "info");
-            } catch (err) {
-                console.error("Failed to delete", err);
-                addNotification("Failed to delete item", "error");
-            }
-        }
-    };
-
-    // If admin is logged in, show admin page
     if (isAdmin) {
         return (
-            <AdminPage 
-                items={items} 
-                onLogout={() => {
-                    setIsAdmin(false);
-                    addNotification("Logged out successfully", "info");
-                }}
-                onApprove={handleApprove}
-                onReject={handleReject}
-                onDelete={handleDelete}
-            />
+            <>
+                <div className="fixed top-4 right-4 z-[1000] space-y-3">
+                    {notifications.map(n => <Notification key={n.id} message={n.message} type={n.type} onClose={() => removeNotification(n.id)} />)}
+                </div>
+                <AdminPage 
+                    items={items}
+                    onLogout={() => { setIsAdmin(false); addNotification("Logged out.", "info"); }}
+                    onApprove={handleApprove}
+                    onReject={handleReject}
+                    onDelete={handleDelete}
+                />
+            </>
         );
     }
 
     return (
         <div className="w-full h-screen bg-slate-950 overflow-hidden relative">
-            {/* Notifications */}
             <div className="fixed top-4 right-4 z-[1000] space-y-3">
-                {notifications.map(notif => (
-                    <Notification 
-                        key={notif.id}
-                        message={notif.message}
-                        type={notif.type}
-                        onClose={() => removeNotification(notif.id)}
-                    />
-                ))}
+                {notifications.map(n => <Notification key={n.id} message={n.message} type={n.type} onClose={() => removeNotification(n.id)} />)}
             </div>
 
             {loading && <LoadingGlobe onComplete={() => setLoading(false)} />}
             
             {!loading && (
                 <>
-                    {/* Top Navigation */}
                     {view !== 'pinning' && view !== 'report' && (
                         <nav className="fixed top-4 md:top-6 left-4 md:left-6 right-4 md:right-6 z-40 flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3 md:gap-4 animate-in">
-                            <div className="glass px-4 md:px-5 py-3 rounded-2xl flex items-center gap-3 cursor-pointer hover:bg-white/5 transition-all" onClick={() => {setView('home'); setGhostPin(null); setSearchQuery(''); setCategoryFilter('all')}}>
+                            <div className="glass px-4 md:px-5 py-3 rounded-2xl flex items-center gap-3 cursor-pointer hover:bg-white/5 transition-all" onClick={() => { setView('home'); setGhostPin(null); setSearchQuery(''); setCategoryFilter('all'); }}>
                                 <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center text-white shadow-lg">
                                     <i className="ph-fill ph-navigation-arrow"></i>
                                 </div>
@@ -1664,24 +1188,13 @@ const App = () => {
                                     <span className="text-[10px] text-slate-400 font-semibold">Lost & Found System</span>
                                 </div>
                             </div>
-                            
                             <div className="flex gap-3 flex-1 max-w-2xl">
                                 <div className="glass flex-1 px-4 py-3 rounded-2xl flex items-center gap-3 transition-all focus-within:ring-2 ring-sky-500/50">
                                     <i className="ph ph-magnifying-glass text-slate-400 text-lg"></i>
-                                    <input 
-                                        className="search-input w-full text-sm text-white placeholder-slate-400"
-                                        placeholder="Search items, categories, locations..." 
-                                        value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                    />
-                                    {searchQuery && (
-                                        <button onClick={() => setSearchQuery('')} className="text-slate-400 hover:text-white transition-colors">
-                                            <i className="ph-fill ph-x-circle"></i>
-                                        </button>
-                                    )}
+                                    <input className="search-input w-full text-sm text-white placeholder-slate-400" placeholder="Search items, categories, locations..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+                                    {searchQuery && <button onClick={() => setSearchQuery('')} className="text-slate-400 hover:text-white transition-colors"><i className="ph-fill ph-x-circle"></i></button>}
                                 </div>
-
-                                <button onClick={startPinning} className="btn-primary px-4 md:px-6 py-3 rounded-2xl font-bold text-sm whitespace-nowrap flex items-center gap-2">
+                                <button onClick={startPinning} className="btn-primary px-4 md:px-6 py-3 rounded-2xl font-bold text-sm whitespace-nowrap flex items-center gap-2 text-white">
                                     <i className="ph-bold ph-map-pin-plus"></i>
                                     <span className="hidden md:inline">Report Found</span>
                                 </button>
@@ -1689,44 +1202,29 @@ const App = () => {
                         </nav>
                     )}
 
-                    {/* Category Filters */}
                     {view === 'home' && (
                         <div className="fixed top-24 md:top-20 left-4 md:left-6 right-4 md:right-6 z-30 animate-in">
                             <div className="glass px-4 py-3 rounded-2xl">
-                                <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin">
-                                    <button
-                                        onClick={() => setCategoryFilter('all')}
-                                        className={`filter-chip ${categoryFilter === 'all' ? 'active' : ''}`}
-                                    >
-                                        All Items
-                                    </button>
+                                <div className="flex gap-2 overflow-x-auto pb-1">
+                                    <button onClick={() => setCategoryFilter('all')} className={`filter-chip ${categoryFilter === 'all' ? 'active' : ''}`}>All Items</button>
                                     {categories.map(cat => (
-                                        <button
-                                            key={cat}
-                                            onClick={() => setCategoryFilter(cat)}
-                                            className={`filter-chip ${categoryFilter === cat ? 'active' : ''}`}
-                                        >
-                                            {cat}
-                                        </button>
+                                        <button key={cat} onClick={() => setCategoryFilter(cat)} className={`filter-chip ${categoryFilter === cat ? 'active' : ''}`}>{cat}</button>
                                     ))}
                                 </div>
                             </div>
                         </div>
                     )}
 
-                    {/* PINNING MODE BANNER */}
                     {view === 'pinning' && (
                         <div className="fixed top-6 md:top-8 left-1/2 -translate-x-1/2 z-50 glass-card px-6 md:px-8 py-4 rounded-full flex items-center gap-4 pin-banner shadow-2xl">
                             <div className="w-3 h-3 rounded-full bg-red-500 animate-pulse shadow-lg shadow-red-500/50"></div>
-                            <span className="font-bold text-xs md:text-sm">Click on map to drop pin at found location</span>
-                            <button onClick={() => {setView('home'); setGhostPin(null);}} className="bg-white/10 hover:bg-white/20 px-4 py-1.5 rounded-full text-xs font-bold transition-colors">
-                                CANCEL
-                            </button>
+                            <span className="font-bold text-xs md:text-sm">Click on the map to drop a pin at the found location</span>
+                            <button onClick={() => { setView('home'); setGhostPin(null); }} className="bg-white/10 hover:bg-white/20 px-4 py-1.5 rounded-full text-xs font-bold transition-colors">CANCEL</button>
                         </div>
                     )}
 
                     <MapScene 
-                        config={config} 
+                        config={MAP_CONFIG} 
                         items={filteredItems} 
                         ghostPin={ghostPin} 
                         isPinningMode={view === 'pinning'}
@@ -1734,162 +1232,92 @@ const App = () => {
                         onPinDrop={handlePinDrop} 
                     />
 
-                    {/* REPORT FORM SIDEBAR */}
                     <div className={`fixed top-0 right-0 h-full w-full md:max-w-md glass-card z-50 p-6 md:p-10 transition-transform duration-500 shadow-2xl overflow-y-auto ${view === 'report' ? 'translate-x-0' : 'translate-x-full'}`}>
                         <div className="flex justify-between items-start mb-8">
                             <div>
                                 <h2 className="text-2xl md:text-3xl font-black text-sky-400 font-display">Report Found Item</h2>
                                 <p className="text-slate-500 text-sm mt-1">Fill in the details below</p>
                             </div>
-                            <button onClick={() => {setView('home'); setGhostPin(null)}} className="text-slate-400 hover:text-white transition-colors">
-                                <i className="ph ph-x text-2xl"></i>
-                            </button>
+                            <button onClick={() => { setView('home'); setGhostPin(null); }} className="text-slate-400 hover:text-white transition-colors"><i className="ph ph-x text-2xl"></i></button>
                         </div>
                         
                         <form onSubmit={handleReport} className="space-y-6">
-                            <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-xl flex items-center gap-3">
-                                <div className="bg-green-500 text-black p-2 rounded-full">
-                                    <i className="ph-bold ph-check"></i>
-                                </div>
-                                <div className="flex-1">
-                                    <div className="text-xs text-green-400 font-bold uppercase">Location Pinned</div>
-                                    <div className="text-xs text-slate-300 font-mono">
-                                        {ghostPin?.lat.toFixed(6)}, {ghostPin?.lng.toFixed(6)}
+                            {ghostPin && (
+                                <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-xl flex items-center gap-3">
+                                    <div className="bg-green-500 text-black p-2 rounded-full"><i className="ph-bold ph-check"></i></div>
+                                    <div className="flex-1">
+                                        <div className="text-xs text-green-400 font-bold uppercase">Location Pinned</div>
+                                        <div className="text-xs text-slate-300 font-mono">{ghostPin.lat.toFixed(6)}, {ghostPin.lng.toFixed(6)}</div>
                                     </div>
                                 </div>
-                            </div>
+                            )}
                             
                             <div className="space-y-2">
                                 <label className="text-xs font-bold uppercase text-slate-400">Item Name *</label>
-                                <input 
-                                    value={reportForm.name}
-                                    onChange={(e) => setReportForm({...reportForm, name: e.target.value})}
-                                    autoFocus 
-                                    required 
-                                    className="w-full p-4 rounded-xl outline-none" 
-                                    placeholder="e.g., Blue Hydroflask, iPhone 13, Car Keys" 
-                                />
+                                <input value={reportForm.name} onChange={(e) => setReportForm({...reportForm, name: e.target.value})} autoFocus required className="w-full p-4 rounded-xl outline-none" placeholder="e.g., Blue Hydroflask, iPhone 13" />
                             </div>
-
                             <div className="space-y-2">
                                 <label className="text-xs font-bold uppercase text-slate-400">Category *</label>
-                                <select 
-                                    value={reportForm.category}
-                                    onChange={(e) => setReportForm({...reportForm, category: e.target.value})}
-                                    className="w-full p-4 rounded-xl outline-none"
-                                >
-                                    {categories.map(cat => (
-                                        <option key={cat} value={cat}>{cat}</option>
-                                    ))}
+                                <select value={reportForm.category} onChange={(e) => setReportForm({...reportForm, category: e.target.value})} className="w-full p-4 rounded-xl outline-none">
+                                    {categories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
                                 </select>
                             </div>
-
                             <div className="space-y-2">
                                 <label className="text-xs font-bold uppercase text-slate-400">Description *</label>
-                                <textarea 
-                                    value={reportForm.description}
-                                    onChange={(e) => setReportForm({...reportForm, description: e.target.value})}
-                                    required 
-                                    rows="4" 
-                                    className="w-full p-4 rounded-xl outline-none resize-none" 
-                                    placeholder="Distinctive features, specific room/area, condition, etc..."
-                                ></textarea>
+                                <textarea value={reportForm.description} onChange={(e) => setReportForm({...reportForm, description: e.target.value})} required rows="4" className="w-full p-4 rounded-xl outline-none resize-none" placeholder="Distinctive features, specific room/area, condition..."></textarea>
                             </div>
-
-                            <ImageUpload 
-                                onImageSelect={(img) => setReportForm({...reportForm, image: img})}
-                                currentImage={reportForm.image}
-                            />
-
+                            <ImageUpload onImageSelect={(img) => setReportForm({...reportForm, image: img})} currentImage={reportForm.image} />
                             <div className="border-t border-white/10 pt-6">
                                 <h3 className="text-sm font-bold uppercase text-slate-400 mb-4">Your Contact Info</h3>
-                                
                                 <div className="space-y-4">
                                     <div className="space-y-2">
                                         <label className="text-xs font-bold uppercase text-slate-400">Your Name *</label>
-                                        <input 
-                                            value={reportForm.finder_name}
-                                            onChange={(e) => setReportForm({...reportForm, finder_name: e.target.value})}
-                                            required 
-                                            className="w-full p-4 rounded-xl outline-none" 
-                                            placeholder="John Doe" 
-                                        />
+                                        <input value={reportForm.finder_name} onChange={(e) => setReportForm({...reportForm, finder_name: e.target.value})} required className="w-full p-4 rounded-xl outline-none" placeholder="John Doe" />
                                     </div>
-
                                     <div className="space-y-2">
                                         <label className="text-xs font-bold uppercase text-slate-400">Contact (Email or Phone) *</label>
-                                        <input 
-                                            value={reportForm.finder_contact}
-                                            onChange={(e) => setReportForm({...reportForm, finder_contact: e.target.value})}
-                                            required 
-                                            className="w-full p-4 rounded-xl outline-none" 
-                                            placeholder="john@example.com or (555) 123-4567" 
-                                        />
+                                        <input value={reportForm.finder_contact} onChange={(e) => setReportForm({...reportForm, finder_contact: e.target.value})} required className="w-full p-4 rounded-xl outline-none" placeholder="john@whs.edu" />
                                     </div>
                                 </div>
                             </div>
-                            
-                            <button type="submit" className="w-full btn-primary py-4 rounded-2xl font-bold text-lg mt-6 flex items-center justify-center gap-2">
-                                <i className="ph-bold ph-check-circle"></i>
-                                Submit Report
+                            <button type="submit" className="w-full btn-primary py-4 rounded-2xl font-bold text-lg mt-6 flex items-center justify-center gap-2 text-white">
+                                <i className="ph-bold ph-check-circle"></i> Submit Report
                             </button>
                         </form>
                     </div>
 
-                    {/* VIEW ITEM MODAL */}
                     {selected && !showClaimForm && (
                         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4 md:p-6" onClick={() => setSelected(null)}>
                             <div className="glass-card w-full max-w-lg p-6 md:p-8 rounded-[2rem] scale-in relative max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-                                <button onClick={() => setSelected(null)} className="absolute top-6 right-6 text-slate-400 hover:text-white transition-colors z-10">
-                                    <i className="ph-bold ph-x text-xl"></i>
-                                </button>
-                                
+                                <button onClick={() => setSelected(null)} className="absolute top-6 right-6 text-slate-400 hover:text-white transition-colors z-10"><i className="ph-bold ph-x text-xl"></i></button>
                                 <div className="mb-6">
-                                    <span className={`badge badge-${selected.status} mb-3`}>
-                                        {selected.status}
-                                    </span>
+                                    <span className={`badge badge-${selected.status} mb-3`}>{selected.status}</span>
                                     <h3 className="text-3xl font-bold font-display mb-2">{selected.name}</h3>
-                                    <p className="text-slate-400 text-sm flex items-center gap-2">
-                                        <i className="ph-bold ph-map-pin"></i>
-                                        {selected.location_label}
-                                    </p>
+                                    <p className="text-slate-400 text-sm flex items-center gap-2"><i className="ph-bold ph-map-pin"></i>{selected.location_label}</p>
                                 </div>
-
                                 {selected.image && (
-                                    <div className="mb-6 rounded-xl overflow-hidden">
-                                        <img src={selected.image} alt={selected.name} className="w-full h-64 object-cover" />
-                                    </div>
+                                    <div className="mb-6 rounded-xl overflow-hidden"><img src={selected.image} alt={selected.name} className="w-full h-64 object-cover" /></div>
                                 )}
-                                
                                 <div className="space-y-5">
                                     <div>
                                         <label className="text-xs font-bold uppercase text-slate-400 block mb-2">Description</label>
                                         <p className="text-slate-300 leading-relaxed">{selected.description}</p>
                                     </div>
-                                    
                                     <div className="grid grid-cols-2 gap-4">
                                         <div>
                                             <label className="text-xs font-bold uppercase text-slate-400 block mb-2">Category</label>
-                                            <span className="px-3 py-1 bg-sky-500/10 text-sky-400 rounded-lg text-xs font-bold inline-block">
-                                                {selected.category}
-                                            </span>
+                                            <span className="px-3 py-1 bg-sky-500/10 text-sky-400 rounded-lg text-xs font-bold inline-block">{selected.category}</span>
                                         </div>
                                         <div>
                                             <label className="text-xs font-bold uppercase text-slate-400 block mb-2">Date Found</label>
                                             <p className="text-white font-semibold">{selected.date_found}</p>
                                         </div>
                                     </div>
-                                    
                                     {selected.status !== 'claimed' && (
-                                        <button 
-                                            className="w-full btn-primary py-4 rounded-2xl font-bold flex items-center justify-center gap-2 mt-6"
-                                            onClick={() => setShowClaimForm(true)}
-                                        >
-                                            <i className="ph-bold ph-hand-heart"></i> 
-                                            Claim This Item
+                                        <button className="w-full btn-primary py-4 rounded-2xl font-bold flex items-center justify-center gap-2 mt-6 text-white" onClick={() => setShowClaimForm(true)}>
+                                            <i className="ph-bold ph-hand-heart"></i> Claim This Item
                                         </button>
                                     )}
-
                                     {selected.status === 'claimed' && (
                                         <div className="bg-purple-500/10 border border-purple-500/30 rounded-xl p-4 text-center mt-6">
                                             <i className="ph-fill ph-check-circle text-purple-500 text-3xl mb-2 block"></i>
@@ -1901,44 +1329,23 @@ const App = () => {
                         </div>
                     )}
 
-                    {/* CLAIM FORM */}
                     {showClaimForm && selected && (
-                        <ClaimForm 
-                            item={selected}
-                            onClose={() => setShowClaimForm(false)}
-                            onSubmit={handleClaim}
-                        />
+                        <ClaimForm item={selected} onClose={() => setShowClaimForm(false)} onSubmit={handleClaim} />
                     )}
 
-                    {/* ADMIN BUTTON */}
-                    <button 
-                        onClick={() => setShowLogin(true)}
-                        className="fixed bottom-4 md:bottom-6 left-4 md:left-6 w-12 h-12 glass rounded-2xl flex items-center justify-center font-black text-sky-500 z-50 border border-sky-500/30 hover:scale-110 hover:border-sky-500/60 transition-all shadow-lg tooltip"
-                        data-tooltip="Admin Login"
-                    >
+                    <button onClick={() => setShowLogin(true)} className="fixed bottom-4 md:bottom-6 left-4 md:left-6 w-12 h-12 glass rounded-2xl flex items-center justify-center font-black text-sky-500 z-50 border border-sky-500/30 hover:scale-110 hover:border-sky-500/60 transition-all shadow-lg">
                         <i className="ph-bold ph-shield-check text-xl"></i>
                     </button>
 
-                    {/* LEGEND */}
                     <div className="fixed bottom-4 md:bottom-6 right-4 md:right-6 glass rounded-2xl p-4 z-40 text-xs">
                         <div className="font-bold uppercase text-slate-400 mb-3 text-[10px] tracking-wider">Legend</div>
                         <div className="space-y-2">
-                            <div className="flex items-center gap-2">
-                                <div className="w-3 h-3 rounded-full bg-sky-500"></div>
-                                <span className="text-slate-300">Available Item</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <div className="w-3 h-3 rounded-full bg-purple-500"></div>
-                                <span className="text-slate-300">Claimed Item</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                                <div className="w-3 h-3 rounded-full bg-yellow-500"></div>
-                                <span className="text-slate-300">New Pin</span>
-                            </div>
+                            <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-sky-500"></div><span className="text-slate-300">Available Item</span></div>
+                            <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-purple-500"></div><span className="text-slate-300">Claimed Item</span></div>
+                            <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-yellow-500"></div><span className="text-slate-300">New Pin</span></div>
                         </div>
                     </div>
 
-                    {/* ADMIN LOGIN MODAL */}
                     {showLogin && (
                         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-6">
                             <div className="glass-card w-full max-w-sm p-10 rounded-[2.5rem] scale-in text-center border border-white/10">
@@ -1947,34 +1354,12 @@ const App = () => {
                                 </div>
                                 <h3 className="text-2xl font-black mb-2 tracking-tight font-display">ADMIN ACCESS</h3>
                                 <p className="text-slate-500 text-xs font-bold uppercase tracking-widest mb-8">Secure Portal</p>
-                                
                                 <form onSubmit={handleLogin} className="space-y-4">
-                                    <input 
-                                        type="password" 
-                                        autoFocus
-                                        placeholder="Enter admin password" 
-                                        className="w-full p-4 rounded-xl text-center text-lg font-mono tracking-widest"
-                                        value={password}
-                                        onChange={(e) => setPassword(e.target.value)}
-                                    />
-                                    <p className="text-slate-600 text-xs">
-                                        Demo password: <code className="bg-slate-800 px-2 py-1 rounded">admin123</code>
-                                    </p>
+                                    <input type="password" autoFocus placeholder="Enter admin password" className="w-full p-4 rounded-xl text-center text-lg font-mono tracking-widest" value={password} onChange={(e) => setPassword(e.target.value)} />
+                                    <p className="text-slate-600 text-xs">Demo password: <code className="bg-slate-800 px-2 py-1 rounded">admin123</code></p>
                                     <div className="flex gap-3 pt-4">
-                                        <button 
-                                            type="button" 
-                                            onClick={() => {setShowLogin(false); setPassword("");}} 
-                                            className="flex-1 btn-secondary py-4 rounded-xl font-bold text-sm"
-                                        >
-                                            Cancel
-                                        </button>
-                                        <button 
-                                            type="submit" 
-                                            className="flex-1 btn-primary py-4 rounded-xl font-bold text-sm text-white"
-                                        >
-                                            <i className="ph-bold ph-sign-in mr-2"></i>
-                                            Login
-                                        </button>
+                                        <button type="button" onClick={() => { setShowLogin(false); setPassword(""); }} className="flex-1 btn-secondary py-4 rounded-xl font-bold text-sm">Cancel</button>
+                                        <button type="submit" className="flex-1 btn-primary py-4 rounded-xl font-bold text-sm text-white"><i className="ph-bold ph-sign-in mr-2"></i>Login</button>
                                     </div>
                                 </form>
                             </div>
